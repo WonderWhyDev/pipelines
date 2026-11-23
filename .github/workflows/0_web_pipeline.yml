@@ -1,16 +1,9 @@
 name: "0_Web_Pipeline"
 run-name: Web_Pipeline_-_${{ inputs.branch || 'main' }}
 
+# Called by 0_deploy.yml (tests + QA deploy; the Deploy run does the web E2E and
+# the prod deploys) and by 1_branch_check.yml (tests only, tests_only: true).
 on:
-  workflow_dispatch:
-    inputs:
-      branch:
-        description: 'wonderWhy branch to build/test/deploy'
-        required: true
-        type: string
-        default: main
-  # 1_Branch_Check calls this with tests_only: true, so only the test jobs run.
-  # A manual run has no tests_only input, and !null is true, so it deploys as before.
   workflow_call:
     inputs:
       branch:
@@ -19,10 +12,6 @@ on:
         type: string
       tests_only:
         description: 'Skip every deploy job'
-        type: boolean
-        default: false
-      skip_e2e:
-        description: 'Skip the web E2E journey (the caller runs it once itself)'
         type: boolean
         default: false
       # 1_Branch_Check's plan: lint:<app>, unit (the unit tests and the coverage
@@ -320,21 +309,8 @@ jobs:
           lcov "${ADD[@]}" -o coverage/lcov.info --ignore-errors inconsistent
           bash coverage.sh --gate-only
 
-  # Hard gate before prod: the full driver-advance journey (real UI, real backend,
-  # offline OCR/HDFC mocks) on the exact commit being promoted. Starts right off
-  # find_latest_version so it runs in parallel with lint, the unit tests, the
-  # coverage gate and the QA deploy — it does not wait for lint; a red journey
-  # blocks deploy_prod (QA still deploys).
-  e2e_journey:
-    needs: [find_latest_version]
-    if: ${{ !inputs.skip_e2e }}
-    uses: ./.github/workflows/web_e2e_journey.yml
-    with:
-      ref: ${{ needs.find_latest_version.outputs.latest_version }}
-    secrets:
-      REPO_READ_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
-      GHRC_SECRET_KEY: ${{ secrets.GHRC_SECRET_KEY }}
-
+  # Tests are done at this point. The web E2E and the prod deploy are not here:
+  # 0_deploy.yml runs them once for the commit.
   deploy_qa:
     needs: [find_latest_version, lint, unit_test, coverage_wondermove]
     if: ${{ !inputs.tests_only }}
@@ -342,25 +318,6 @@ jobs:
     with:
       versionToBuild: ${{ needs.find_latest_version.outputs.latest_version }}
       environment: qa
-    secrets:
-      REPO_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
-      EC2_IP: ${{ secrets.EC2_IP }}
-      AWS_ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY }}
-      AWS_SECRET_KEY: ${{ secrets.AWS_SECRET_KEY }}
-      AWS_REGION: ${{ secrets.AWS_REGION }}
-      EC2_USER: ${{ secrets.EC2_USER }}
-      SECURITY_GROUP_ID: ${{ secrets.SECURITY_GROUP_ID }}
-      SSH_PRIVATE_KEY_FOR_EC2: ${{ secrets.SSH_PRIVATE_KEY_FOR_EC2 }}
-      OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
-      OAUTH_MOBILE_APP_CLIENT_ID: ${{ secrets.OAUTH_MOBILE_APP_CLIENT_ID }}
-
-  deploy_prod:
-    needs: [find_latest_version, deploy_qa, e2e_journey]
-    if: ${{ !inputs.tests_only }}
-    uses: ./.github/workflows/x_deploy_base_web.yml
-    with:
-      versionToBuild: ${{ needs.find_latest_version.outputs.latest_version }}
-      environment: magnum
     secrets:
       REPO_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
       EC2_IP: ${{ secrets.EC2_IP }}

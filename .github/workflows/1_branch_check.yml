@@ -108,7 +108,6 @@ jobs:
     with:
       branch: ${{ needs.plan.outputs.sha }}
       tests_only: true
-      skip_e2e: true
       only: ${{ needs.plan.outputs.backend_only }}
     secrets: inherit
 
@@ -119,7 +118,6 @@ jobs:
     with:
       branch: ${{ needs.plan.outputs.sha }}
       tests_only: true
-      skip_e2e: true
       only: ${{ needs.plan.outputs.web_only }}
     secrets: inherit
 

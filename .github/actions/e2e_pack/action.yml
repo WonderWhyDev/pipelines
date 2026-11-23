@@ -1,0 +1,52 @@
+name: E2E pack
+description: >-
+  Pack the picked web E2E journeys and suite legs into bins: one bin is one
+  runner and one docker stack, its units run one after another. The rules live
+  in e2e_pack.sh; its tests in e2e_pack.test.sh.
+
+inputs:
+  journeys:
+    description: 'The legs= list of pick_legs for web_journeys.json'
+    required: true
+  suites:
+    description: 'The legs= list of e2e_suites for web'
+    required: true
+  units_file:
+    description: 'JSON file keyed by unit id: {"minutes": n, "first": bool, "alone": bool}'
+    required: true
+  passed:
+    description: 'Space-separated unit ids that already passed on this commit; dropped'
+    required: false
+    default: ''
+  box_legs:
+    description: 'JSON list of leg names that must run on the self-hosted box'
+    required: false
+    default: '[]'
+  cap:
+    description: 'Target sum of unit minutes per bin'
+    required: false
+    default: '16.5'
+
+outputs:
+  bins:
+    description: >-
+      JSON list for a matrix include; one dummy {"bin":"none"} entry when no
+      unit is left, so the matrix is never empty
+    value: ${{ steps.pack.outputs.bins }}
+  has_bins:
+    description: '"true" when at least one bin is built'
+    value: ${{ steps.pack.outputs.has_bins }}
+
+runs:
+  using: composite
+  steps:
+    - id: pack
+      shell: bash
+      env:
+        JOURNEYS: ${{ inputs.journeys }}
+        SUITES: ${{ inputs.suites }}
+        UNITS_FILE: ${{ inputs.units_file }}
+        PASSED: ${{ inputs.passed }}
+        BOX_LEGS: ${{ inputs.box_legs }}
+        CAP: ${{ inputs.cap }}
+      run: bash "$GITHUB_ACTION_PATH/e2e_pack.sh" "$JOURNEYS" "$SUITES" "$UNITS_FILE" "$PASSED" "$BOX_LEGS" "$CAP" | tee -a "$GITHUB_OUTPUT"

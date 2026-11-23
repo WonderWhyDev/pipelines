@@ -2,7 +2,6 @@
   {
     "name": "driver_advance",
     "target": "patrol_test/journey/driver_advance_journey_test.dart",
-    "report_name": "journey-playwright-report",
     "seed_cmd": "dart run tool/seed_journey.dart",
     "seed_marker": "seed-journey] done",
     "needs_mock": true,
@@ -13,7 +12,6 @@
   {
     "name": "operations",
     "target": "patrol_test/journey/operations_dashboard_test.dart",
-    "report_name": "operations-playwright-report",
     "seed_cmd": "dart run tool/seed_operations.dart",
     "seed_marker": "seed-operations] done",
     "needs_mock": false,
@@ -23,7 +21,6 @@
   {
     "name": "vehicle_attendance",
     "target": "patrol_test/journey/vehicle_attendance_test.dart",
-    "report_name": "vehicle-attendance-playwright-report",
     "seed_cmd": "dart run tool/seed_vehicle_attendance.dart",
     "seed_marker": "seed-vehicle-attendance] done",
     "needs_mock": false,
@@ -33,7 +30,6 @@
   {
     "name": "no_driver",
     "target": "patrol_test/journey/no_driver_test.dart",
-    "report_name": "no-driver-playwright-report",
     "seed_cmd": "dart run tool/seed_no_driver.dart",
     "seed_marker": "seed-no-driver] done",
     "needs_mock": false,
@@ -43,17 +39,16 @@
   {
     "name": "driver_onboarding",
     "target": "patrol_test/journey/driver_onboarding_test.dart",
-    "report_name": "driver-onboarding-playwright-report",
     "seed_cmd": "dart run tool/seed_driver_onboarding.dart",
     "seed_marker": "seed-driver-onboarding] done",
+    "after_cmd": "dart run tool/seed_driver_onboarding.dart --off",
     "needs_mock": false,
     "video": "on",
-    "about": "Driver onboarding through the UI: two new drivers sent for a test drive from the driver form, the maintenance and HR approvals, the same person refused the operations approval, an HR rejection, and a second login (the operations head, one branch only) whose approval creates the driver. The seed switches driver onboarding on for the master tenant; this leg's stack is its own, so it is not switched off again (make driver-onboarding-host does that locally)."
+    "about": "Driver onboarding through the UI: two new drivers sent for a test drive from the driver form, the maintenance and HR approvals, the same person refused the operations approval, an HR rejection, and a second login (the operations head, one branch only) whose approval creates the driver. The seed switches driver onboarding on for the master tenant; after_cmd switches it off again after the tests, pass or fail, because other legs share the stack and the backend refuses their seeds' POST /driver while it is on."
   },
   {
     "name": "container_trip",
     "target": "patrol_test/journey/container_trip_test.dart,patrol_test/journey/monthly_hire_test.dart",
-    "report_name": "container-trip-playwright-report",
     "seed_cmd": "dart run tool/seed_container_trips.dart",
     "seed_marker": "seed-container-trips] done",
     "needs_mock": true,
@@ -63,7 +58,6 @@
   {
     "name": "tb_bills",
     "target": "patrol_test/journey/tb_bills_test.dart",
-    "report_name": "tb-bills-playwright-report",
     "seed_cmd": "dart run tool/seed_tb_bills.dart",
     "seed_marker": "seed-tb-bills] done",
     "needs_mock": true,
@@ -73,7 +67,6 @@
   {
     "name": "transporter_portal",
     "target": "patrol_test/journey/transporter_portal_test.dart",
-    "report_name": "transporter-portal-playwright-report",
     "seed_cmd": "dart run tool/seed_transporter_portal.dart",
     "seed_marker": "seed-transporter-portal] done",
     "needs_mock": true,
@@ -83,7 +76,6 @@
   {
     "name": "lease",
     "target": "patrol_test/journey/lease_test.dart",
-    "report_name": "lease-playwright-report",
     "seed_cmd": "dart run tool/seed_lease.dart",
     "seed_marker": "seed-lease] done",
     "needs_mock": true,
@@ -93,7 +85,6 @@
   {
     "name": "trading",
     "target": "patrol_test/journey/trading_test.dart",
-    "report_name": "trading-playwright-report",
     "seed_cmd": "dart run tool/seed_trading.dart",
     "seed_marker": "seed-trading] done",
     "needs_mock": false,
@@ -105,7 +96,6 @@
     "app_dir": "flutter/apps/wondermake_web",
     "base_href": "/make/",
     "target": "patrol_test",
-    "report_name": "wondermake-playwright-report",
     "seed_cmd": "dart run tool/seed_make.dart",
     "seed_marker": "seed-make] done",
     "needs_mock": true,

@@ -1,0 +1,127 @@
+# One Deploy run per commit. Tick backend, web or both.
+# Each pipeline runs its own tests and QA deploy.
+# The web E2E runs once, for both.
+# Each prod deploy waits for its own pipeline and the E2E, then for approval
+# (environment magnum).
+# A newer Deploy run of the same apps stops this run's E2E (that check lives in
+# web_e2e_journey.yml). To ship an older commit, dispatch Deploy again with its SHA.
+
+name: "0_Deploy"
+# The E2E reads the apps from the text after the LAST "_-_". Keep this exact.
+run-name: Deploy_-_${{ inputs.branch }}_-_${{ (inputs.backend && inputs.web && 'backend+web') || (inputs.backend && 'backend') || (inputs.web && 'web') || 'nothing' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'wonderWhy branch or commit SHA to deploy'
+        required: true
+        type: string
+        default: main
+      backend:
+        description: 'Deploy the backend'
+        type: boolean
+        default: true
+      web:
+        description: 'Deploy the web apps'
+        type: boolean
+        default: true
+
+jobs:
+  # Turns the branch into one commit, so every job below uses the same SHA.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.get_version.outputs.sha }}
+      apps: ${{ steps.get_version.outputs.apps }}
+    steps:
+      - name: Need at least one app
+        if: ${{ !inputs.backend && !inputs.web }}
+        run: |
+          echo "::error::Tick backend, web or both."
+          exit 1
+
+      - uses: actions/checkout@v5
+        with:
+          repository: WonderWhyDev/wonderWhy
+          token: ${{ secrets.REPO_READ_TOKEN }}
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+          sparse-checkout: '.gitignore'
+          sparse-checkout-cone-mode: false
+
+      - id: get_version
+        env:
+          BRANCH: ${{ inputs.branch }}
+          BACKEND: ${{ inputs.backend }}
+          WEB: ${{ inputs.web }}
+        run: |
+          sha=$(git log -1 --format=%H)
+          apps=""
+          if [ "$BACKEND" = "true" ]; then apps="backend"; fi
+          if [ "$WEB" = "true" ]; then apps="${apps:+$apps }web"; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          echo "Resolved $BRANCH to $sha"
+          {
+            echo "### Deploy"
+            echo "- Commit: \`$sha\`"
+            echo "- Apps: $apps"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  backend:
+    needs: resolve
+    if: ${{ inputs.backend }}
+    uses: ./.github/workflows/0_backend_pipeline.yml
+    with:
+      branch: ${{ needs.resolve.outputs.sha }}
+    secrets: inherit
+
+  web:
+    needs: resolve
+    if: ${{ inputs.web }}
+    uses: ./.github/workflows/0_web_pipeline.yml
+    with:
+      branch: ${{ needs.resolve.outputs.sha }}
+    secrets: inherit
+
+  # The full journey (real UI, real backend, offline OCR/HDFC mocks) on the exact
+  # commit, once for both apps. It runs in parallel with the pipelines above and
+  # blocks only the prod deploys.
+  e2e:
+    needs: resolve
+    uses: ./.github/workflows/web_e2e_journey.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+      deploy_apps: ${{ needs.resolve.outputs.apps }}
+    secrets:
+      REPO_READ_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+      GHRC_SECRET_KEY: ${{ secrets.GHRC_SECRET_KEY }}
+
+  prod_backend:
+    needs: [resolve, backend, e2e]
+    if: ${{ inputs.backend }}
+    uses: ./.github/workflows/x_deploy_base_backend.yml
+    with:
+      versionToBuild: ${{ needs.resolve.outputs.sha }}
+      environment: magnum
+    secrets: inherit
+
+  prod_web:
+    needs: [resolve, web, e2e]
+    if: ${{ inputs.web }}
+    uses: ./.github/workflows/x_deploy_base_web.yml
+    with:
+      versionToBuild: ${{ needs.resolve.outputs.sha }}
+      environment: magnum
+    secrets:
+      REPO_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+      EC2_IP: ${{ secrets.EC2_IP }}
+      AWS_ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY }}
+      AWS_SECRET_KEY: ${{ secrets.AWS_SECRET_KEY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      EC2_USER: ${{ secrets.EC2_USER }}
+      SECURITY_GROUP_ID: ${{ secrets.SECURITY_GROUP_ID }}
+      SSH_PRIVATE_KEY_FOR_EC2: ${{ secrets.SSH_PRIVATE_KEY_FOR_EC2 }}
+      OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+      OAUTH_MOBILE_APP_CLIENT_ID: ${{ secrets.OAUTH_MOBILE_APP_CLIENT_ID }}
