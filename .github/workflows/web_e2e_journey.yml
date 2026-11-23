@@ -15,7 +15,9 @@
 #   database without a wipe and without test changes.
 # - A runner never mixes legs with and without the mock overlay.
 # - operations and vehicle_attendance delete and count data across the whole
-#   platform_management tenant, so each goes first in its runner and sees a
+#   platform_management tenant, and suite.maintenance_tyres expects the
+#   Maintenance Dashboard's tenant-wide tiles at 0 (vehicle_attendance leaves
+#   an Own truck in a workshop), so each goes first in its runner and sees a
 #   fresh tenant, as on a stack of its own.
 # - On a mock stack the backend restarts between legs: it keeps some OCR data
 #   in memory for up to an hour.

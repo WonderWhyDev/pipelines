@@ -16,7 +16,7 @@
   "suite.employee": {"minutes": 6.2},
   "suite.fuel": {"minutes": 4.3},
   "suite.maintenance_stock": {"minutes": 5.3},
-  "suite.maintenance_tyres": {"minutes": 5.5},
+  "suite.maintenance_tyres": {"minutes": 5.5, "first": true},
   "suite.payables": {"minutes": 4.3},
   "suite.platform": {"minutes": 4.4},
   "suite.smoke": {"minutes": 2.4},
