@@ -212,20 +212,13 @@ jobs:
           # failed pull inside `up` fails the whole leg.
           for try in 1 2 3; do
             docker compose $COMPOSE_FILES -p $PROJECT pull -q --ignore-buildable --include-deps \
-              db localstack mailpit kratos backend mock-server nginx && break
+              db ministack mailpit kratos backend mock-server nginx && break
             [ "$try" -lt 3 ] || exit 1
             echo "::warning::docker image pull failed (try $try of 3)"; sleep $((try * 20))
           done
-          docker compose $COMPOSE_FILES -p $PROJECT up -d --wait db localstack mailpit
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name margin
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name gl_posting_dlq.fifo --attributes FifoQueue=true
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name gl_posting.fifo \
-            --attributes FifoQueue=true,DeduplicationScope=messageGroup,FifoThroughputLimit=perMessageGroupId
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal s3 mb s3://localbucket
+          # ministack turns healthy only after its init script has created the
+          # queues and the bucket, so --wait is all the set-up it needs.
+          docker compose $COMPOSE_FILES -p $PROJECT up -d --wait db ministack mailpit
           docker compose $COMPOSE_FILES -p $PROJECT up -d --build \
             kratos backend mock-server nginx
 
@@ -353,15 +346,15 @@ jobs:
           pkill -f 'tool/seed_' 2>/dev/null || true
           grep -q "${{ matrix.seed_marker }}" /tmp/seed.log
 
-      # compose.mock.yml publishes localstack on a random host port. Driver
+      # compose.mock.yml publishes ministack on a random host port. Driver
       # Check PUTs its photos from the phone straight to the presigned S3 url
-      # (host `localstack`), so the run reverses the device's localhost:4566 to
-      # that port and the test routes the `localstack` host there
+      # (host `ministack`), so the run reverses the device's localhost:4566 to
+      # that port and the test routes the `ministack` host there
       # (patrol_test/helpers/local_s3.dart). Unused by the journeys leg.
-      - name: Find localstack's published port
+      - name: Find ministack's published port
         run: |
-          S3_HOST_PORT=$(docker compose $COMPOSE_FILES -p $PROJECT port localstack 4566 | head -1 | awk -F: '{print $NF}')
-          test -n "$S3_HOST_PORT" || { echo "localstack has no published port (compose.mock.yml)"; exit 1; }
+          S3_HOST_PORT=$(docker compose $COMPOSE_FILES -p $PROJECT port ministack 4566 | head -1 | awk -F: '{print $NF}')
+          test -n "$S3_HOST_PORT" || { echo "ministack has no published port (compose.mock.yml)"; exit 1; }
           echo "S3_HOST_PORT=$S3_HOST_PORT" >> "$GITHUB_ENV"
 
       # A leg's targets run in one emulator boot (boot is the expensive part).
@@ -525,20 +518,13 @@ jobs:
           # failed pull inside `up` fails the whole leg.
           for try in 1 2 3; do
             docker compose $COMPOSE_FILES -p $PROJECT pull -q --ignore-buildable --include-deps \
-              db localstack mailpit kratos backend mock-server nginx && break
+              db ministack mailpit kratos backend mock-server nginx && break
             [ "$try" -lt 3 ] || exit 1
             echo "::warning::docker image pull failed (try $try of 3)"; sleep $((try * 20))
           done
-          docker compose $COMPOSE_FILES -p $PROJECT up -d --wait db localstack mailpit
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name margin
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name gl_posting_dlq.fifo --attributes FifoQueue=true
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name gl_posting.fifo \
-            --attributes FifoQueue=true,DeduplicationScope=messageGroup,FifoThroughputLimit=perMessageGroupId
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal s3 mb s3://localbucket
+          # ministack turns healthy only after its init script has created the
+          # queues and the bucket, so --wait is all the set-up it needs.
+          docker compose $COMPOSE_FILES -p $PROJECT up -d --wait db ministack mailpit
           docker compose $COMPOSE_FILES -p $PROJECT up -d --build \
             kratos backend mock-server nginx
 
@@ -656,11 +642,11 @@ jobs:
             fi
           done
 
-      - name: Find localstack's published port
+      - name: Find ministack's published port
         if: matrix.leg != 'none'
         run: |
-          S3_HOST_PORT=$(docker compose $COMPOSE_FILES -p $PROJECT port localstack 4566 | head -1 | awk -F: '{print $NF}')
-          test -n "$S3_HOST_PORT" || { echo "localstack has no published port (compose.mock.yml)"; exit 1; }
+          S3_HOST_PORT=$(docker compose $COMPOSE_FILES -p $PROJECT port ministack 4566 | head -1 | awk -F: '{print $NF}')
+          test -n "$S3_HOST_PORT" || { echo "ministack has no published port (compose.mock.yml)"; exit 1; }
           echo "S3_HOST_PORT=$S3_HOST_PORT" >> "$GITHUB_ENV"
 
       # KEEP THE PATROL COMMAND ON ONE LINE (see android_e2e: the action runs

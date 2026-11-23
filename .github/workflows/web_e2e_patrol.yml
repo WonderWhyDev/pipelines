@@ -88,14 +88,9 @@ jobs:
 
       - name: Bring up backend stack (nginx on :80)
         run: |
-          docker compose -f compose.yml -f compose.local.yml -p wonderwhy up -d --wait db localstack mailpit
-          docker compose -f compose.yml -f compose.local.yml -p wonderwhy exec -T localstack \
-            awslocal sqs create-queue --queue-name margin
-          docker compose -f compose.yml -f compose.local.yml -p wonderwhy exec -T localstack \
-            awslocal sqs create-queue --queue-name gl_posting_dlq.fifo --attributes FifoQueue=true
-          docker compose -f compose.yml -f compose.local.yml -p wonderwhy exec -T localstack \
-            awslocal sqs create-queue --queue-name gl_posting.fifo \
-            --attributes FifoQueue=true,DeduplicationScope=messageGroup,FifoThroughputLimit=perMessageGroupId
+          # ministack turns healthy only after its init script has created the
+          # queues and the bucket, so --wait is all the set-up it needs.
+          docker compose -f compose.yml -f compose.local.yml -p wonderwhy up -d --wait db ministack mailpit
           docker compose -f compose.yml -f compose.local.yml -p wonderwhy up -d kratos backend nginx
 
       # functional-test runs on the runner now (pure Dart -- Flutter's bundled

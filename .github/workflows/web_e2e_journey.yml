@@ -301,7 +301,7 @@ jobs:
           MOCK: ${{ matrix.mock }}
         run: |
           EXTRA=""
-          PULL="db localstack kratos backend nginx"
+          PULL="db ministack kratos backend nginx"
           if [ "$MOCK" = "true" ]; then EXTRA="mailpit"; PULL="$PULL mailpit mock-server"; fi
           # Pull first, with retries: Docker Hub answers 500 now and then, and a
           # failed pull inside `up` fails the whole runner.
@@ -310,17 +310,10 @@ jobs:
             [ "$try" -lt 3 ] || exit 1
             echo "::warning::docker image pull failed (try $try of 3)"; sleep $((try * 20))
           done
-          docker compose $COMPOSE_FILES -p $PROJECT up -d --wait db localstack $EXTRA
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name margin
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name gl_posting_dlq.fifo --attributes FifoQueue=true
-          docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-            awslocal sqs create-queue --queue-name gl_posting.fifo \
-            --attributes FifoQueue=true,DeduplicationScope=messageGroup,FifoThroughputLimit=perMessageGroupId
+          # ministack turns healthy only after its init script has created the
+          # queues and the bucket, so --wait is all the set-up it needs.
+          docker compose $COMPOSE_FILES -p $PROJECT up -d --wait db ministack $EXTRA
           if [ "$MOCK" = "true" ]; then
-            docker compose $COMPOSE_FILES -p $PROJECT exec -T localstack \
-              awslocal s3 mb s3://localbucket
             docker compose $COMPOSE_FILES -p $PROJECT up -d --build \
               kratos backend mock-server nginx
           else

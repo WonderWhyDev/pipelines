@@ -11,6 +11,6 @@
     "seed_cmd": "dart run tool/seed_driver_check.dart",
     "seed_marker": "seed-driver-check] done",
     "targets": "--target patrol_test/driver_check/driver_check_test.dart",
-    "about": "Driver Check for a normal company: every photo and the tyre video go from the phone straight to the stack's S3 (localstack), then the test reads both checks and every stored file back."
+    "about": "Driver Check for a normal company: every photo and the tyre video go from the phone straight to the stack's S3 (ministack), then the test reads both checks and every stored file back."
   }
 ]

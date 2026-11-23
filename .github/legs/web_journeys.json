@@ -81,7 +81,7 @@
     "seed_marker": "seed-lease] done",
     "needs_mock": true,
     "video": "on",
-    "about": "A truck on lease through a whole month through the UI: put on lease, a trip with a driver advance and a fill, a workshop day and a No Driver day, unload, the rent bill draft with its cut days, confirm, pay in cash, a locked advance, then the owner's own login sees the bill in the portal. Every date is in the previous month (IST), so the bill can be confirmed. Same stack as tb_bills; the mock overlay is on only for localstack (the GL queues)."
+    "about": "A truck on lease through a whole month through the UI: put on lease, a trip with a driver advance and a fill, a workshop day and a No Driver day, unload, the rent bill draft with its cut days, confirm, pay in cash, a locked advance, then the owner's own login sees the bill in the portal. Every date is in the previous month (IST), so the bill can be confirmed. Same stack as tb_bills; the mock overlay was turned on only for the GL queues, which ministack now creates on every stack."
   },
   {
     "name": "trading",
