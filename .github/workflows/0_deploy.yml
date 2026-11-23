@@ -29,6 +29,8 @@ on:
 
 jobs:
   # Turns the branch into one commit, so every job below uses the same SHA.
+  # Keep the job id "resolve" without a name: .github/e2e/replaced.sh counts a
+  # newer Deploy run only once this job has succeeded.
   resolve:
     runs-on: ubuntu-latest
     outputs:

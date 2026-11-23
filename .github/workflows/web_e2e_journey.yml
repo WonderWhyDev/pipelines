@@ -149,7 +149,7 @@ jobs:
         id: cfg
         env:
           MODE: ${{ inputs.patrol_mode || vars.E2E_PATROL_MODE || 'debug' }}
-          FILES: ${{ hashFiles('.github/workflows/web_e2e_journey.yml', '.github/legs/web_journeys.json', '.github/e2e/*.sh') }}
+          FILES: ${{ hashFiles('.github/workflows/web_e2e_journey.yml', '.github/legs/web_journeys.json', '.github/e2e/run_units.sh', '.github/e2e/passed_units.sh', '.github/e2e/replaced.sh') }}
         run: |
           sha=$(git -C wonderWhy rev-parse HEAD)
           cfg=$(printf '%s %s' "$FILES" "$MODE" | sha256sum | cut -c1-16)
@@ -228,7 +228,9 @@ jobs:
     # runners of their own. The box never falls back to GitHub: if it is down,
     # set the variable to [].
     runs-on: ${{ matrix.box && 'ww-e2e' || 'ubuntu-24.04' }}
-    timeout-minutes: 60
+    # About 20 minutes normally. Each leg's Patrol run has its own limit
+    # (run_units.sh), so one hung leg ends as red and the rest still run.
+    timeout-minutes: 90
     permissions:
       actions: read
       contents: read
@@ -332,20 +334,6 @@ jobs:
           BACKEND_URL: http://localhost:${{ env.WEB_PORT }}/api
         run: ./bin/wait-for-backend.sh
 
-      # One value for every run id. A leg's seed names its rows after its own id
-      # (the start epoch, not a counter: some seeds date their trips from it),
-      # and its Patrol test rebuilds the same names from it. ND_RUN: No Driver,
-      # MK_RUN: WonderMake, TR_RUN: trading, TB_RUN: transporter and fuel bills,
-      # TP_RUN: transporter portal, LV_RUN: lease, DO_RUN: driver onboarding,
-      # CT_RUN and MH_RUN: container trips and monthly hire, E2E_RUN: the
-      # suites, which also put their own prefix in every name.
-      - name: Fix the run ids
-        run: |
-          RUN=$(date +%s)
-          for v in ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN E2E_RUN; do
-            echo "$v=$RUN" >>"$GITHUB_ENV"
-          done
-
       - name: Get the seed packages
         working-directory: functional-test
         run: dart pub get
@@ -362,7 +350,9 @@ jobs:
         timeout-minutes: 10
         run: npx --yes playwright@1.56.0 install chromium
 
-      # The legs, one after another; see .github/e2e/run_units.sh. Build mode:
+      # The legs, one after another; see .github/e2e/run_units.sh. It fixes each
+      # leg's run ids (ND_RUN ... E2E_RUN: the time the leg starts) for its seeds
+      # and its Patrol test, which name their rows after them. Build mode:
       # input patrol_mode, else the repo variable E2E_PATROL_MODE, else debug.
       # profile builds once with dart2js and leaves no compiler in memory (the
       # no_driver leg's test phase went from 8.05 GB to 3.57 GB, 21 Nov 2026);

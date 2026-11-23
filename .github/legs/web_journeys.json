@@ -42,6 +42,7 @@
     "seed_cmd": "dart run tool/seed_driver_onboarding.dart",
     "seed_marker": "seed-driver-onboarding] done",
     "after_cmd": "dart run tool/seed_driver_onboarding.dart --off",
+    "after_marker": "driver onboarding switched off",
     "needs_mock": false,
     "video": "on",
     "about": "Driver onboarding through the UI: two new drivers sent for a test drive from the driver form, the maintenance and HR approvals, the same person refused the operations approval, an HR rejection, and a second login (the operations head, one branch only) whose approval creates the driver. The seed switches driver onboarding on for the master tenant; after_cmd switches it off again after the tests, pass or fail, because other legs share the stack and the backend refuses their seeds' POST /driver while it is on."

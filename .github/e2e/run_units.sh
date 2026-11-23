@@ -11,20 +11,24 @@
 #      every unit but the first. The backend keeps some OCR data in memory for
 #      up to an hour (known receivers), so each unit gets a fresh process, as
 #      when every leg had its own stack.
-#   3. Run its seeds, each until it prints its marker. Each seed first deletes
+#   3. Fix its run ids (ND_RUN ... E2E_RUN) to the time it starts, as when
+#      every leg had its own runner: some seeds date their rows from them.
+#   4. Run its seeds, each until it prints its marker. Each seed first deletes
 #      what its own leg made before, so the legs share the database without a
 #      wipe and without test changes.
-#   4. Run its gate (a functional-test folder of Dart tests), if it has one.
-#   5. Run its Patrol tests: one Patrol run, one compile.
-#   6. Run its after_cmd, pass or fail. driver_onboarding switches its tenant
-#      setting off there; while it is on, the next legs' seeds cannot add
-#      drivers.
+#   5. Run its gate (a functional-test folder of Dart tests), if it has one.
+#   6. Run its Patrol tests: one Patrol run, one compile, within a time limit
+#      of twice its usual minutes plus 10 (at least 20), so a hung leg does not
+#      take the rest of the runner with it.
+#   7. Run its after_cmd, pass or fail; with an after_marker, until it prints
+#      it, like a seed. driver_onboarding switches its tenant setting off
+#      there; while it is on, the next legs' seeds cannot add drivers.
 # A red unit does not stop the next one.
 #
 # In a Deploy run (DEPLOY_APPS set), a newer Deploy run of the same apps
 # replaces this one (replaced.sh). It is asked before the first unit and then
-# every minute; when it answers, the running Patrol run is killed and the rest
-# of the units do not run.
+# every minute; when it answers, the running Patrol run or gate is killed and
+# the rest of the units do not run.
 #
 # Env (web_e2e_journey.yml sets it):
 #   UNITS                        JSON list of the runner's units (e2e_pack)
@@ -34,8 +38,7 @@
 #   RUN_ID DEPLOY_APPS           for the newest-Deploy check; empty = no check
 #   PATROL_MODE                  debug or profile
 #   COMPOSE_FILES PROJECT WEB_PORT   the docker stack
-#   ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN E2E_RUN TZ
-#                                run ids and timezone the seeds and tests share
+#   TZ                           the browser's timezone unless a unit sets one
 #
 # Writes $OUT/passed.txt (the units that passed now, one per line) and
 # $OUT/summary.md. Exits 1 when a unit failed or the run was replaced.
@@ -65,13 +68,33 @@ export KRATOS_PUBLIC_URL="http://localhost:$WEB_PORT/auth/api/public"
 export DB_HOST=localhost
 export PATROL_ANALYTICS_ENABLED=false
 
-# Every run id goes to every unit's Patrol run: each leg reads only its own.
+# One value for every run id of a unit, taken when it starts. Its seeds read it
+# from the environment and its Patrol test from the dart-defines; each leg reads
+# only its own: ND_RUN No Driver, MK_RUN WonderMake, TR_RUN trading, TB_RUN
+# transporter and fuel bills, TP_RUN transporter portal, LV_RUN lease, DO_RUN
+# driver onboarding, CT_RUN and MH_RUN container trips and monthly hire,
+# E2E_RUN the suites.
 DEFINES=()
-for v in ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN E2E_RUN; do
-  eval "val=\${$v:-}"
-  # shellcheck disable=SC2154 # val is set by the eval above
-  [ -z "$val" ] || DEFINES+=("--dart-define=$v=$val")
-done
+fix_run_ids() {
+  local now v
+  now=$(date +%s)
+  DEFINES=()
+  for v in ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN E2E_RUN; do
+    export "$v=$now"
+    DEFINES+=("--dart-define=$v=$now")
+  done
+}
+
+# A unit's Patrol time limit in minutes: twice its usual minutes plus 10, at
+# least 20. Patrol's own limits are per test (--web-timeout) and for the web
+# server start; this one bounds the whole run.
+patrol_limit() { # minutes
+  if [ -n "${E2E_PATROL_LIMIT_MINUTES:-}" ]; then
+    echo "$E2E_PATROL_LIMIT_MINUTES"
+    return
+  fi
+  awk -v m="$1" 'BEGIN { l = 2 * m + 10; if (l < 20) l = 20; printf "%d", l + 0.999 }'
+}
 
 replaced() { [ -s "$STOP" ]; }
 
@@ -116,14 +139,15 @@ seed() { # cmd marker log
 
 restart_backend() {
   # shellcheck disable=SC2086 # COMPOSE_FILES is a list of -f flags
-  docker compose $COMPOSE_FILES -p "$PROJECT" restart backend mock-server &&
+  timeout 300 docker compose $COMPOSE_FILES -p "$PROJECT" restart backend mock-server &&
     (cd "$ROOT/functional-test" && ./bin/wait-for-backend.sh)
 }
 
 gate_run() { # id gate
   local id=$1 gate=$2 rc
   # shellcheck disable=SC2086 # gate may name more than one test path
-  (cd "$ROOT/functional-test" && dart test --file-reporter=json:testReports/results.json $gate)
+  (cd "$ROOT/functional-test" &&
+    in_group timeout --kill-after=60 15m dart test --file-reporter=json:testReports/results.json $gate)
   rc=$?
   # The HTML report is a small extra; it must never decide the gate.
   (cd "$ROOT/functional-test" && python3 scripts/gen_test_report.py) || true
@@ -155,12 +179,14 @@ prepare_app() { # app_dir base_href
 # Playwright, which resolves a relative path against its own config dir.
 # --lang=en-US: headless chromium otherwise gives Flutter a malformed
 # navigator.languages and the engine throws before any test runs.
-patrol_run() { # id app_dir targets video web_timeout timezone extra_args
-  local id=$1 dir=$2 targets=$3 video=$4 timeout_ms=$5 tz=$6 extra=$7
+patrol_run() { # id app_dir targets video web_timeout timezone extra_args limit_minutes
+  local id=$1 dir=$2 targets=$3 video=$4 timeout_ms=$5 tz=$6 extra=$7 limit=$8
   local -a extra_args=()
   # shellcheck disable=SC2206 # extra_args is a flat list of flags from the legs file
   [ -z "$extra" ] || extra_args=($extra)
-  (cd "$ROOT/$dir" && in_group patrol test -d chrome \
+  # Best effort: a killed run must not leave its web server on the port.
+  if command -v fuser >/dev/null 2>&1; then fuser -k -n tcp 3005 >/dev/null 2>&1 || true; fi
+  (cd "$ROOT/$dir" && in_group timeout --kill-after=60 "${limit}m" patrol test -d chrome \
     "--$PATROL_MODE" \
     --target "$targets" \
     --web-port 3005 \
@@ -221,6 +247,7 @@ for ((i = 0; i < count; i++)); do
   start=$(date +%s)
   result=passed
   reason=""
+  fix_run_ids
 
   if [ "$(field "$u" mock)" = true ] && [ "$ran" -gt 0 ]; then
     echo "::group::$id: restart backend and mock-server"
@@ -258,20 +285,33 @@ for ((i = 0; i < count; i++)); do
   fi
 
   if [ "$result" = passed ] && ! replaced; then
-    echo "::group::$id: Patrol tests ($(field "$u" targets))"
+    limit=$(patrol_limit "$(field "$u" minutes)")
+    echo "::group::$id: Patrol tests ($(field "$u" targets)), limit $limit min"
     patrol_run "$id" "$(field "$u" app_dir)" "$(field "$u" targets)" "$(field "$u" video)" \
-      "$(field "$u" web_timeout)" "$(field "$u" timezone)" "$(field "$u" extra_args)" ||
-      result=failed reason="Patrol tests"
+      "$(field "$u" web_timeout)" "$(field "$u" timezone)" "$(field "$u" extra_args)" "$limit"
+    rc=$?
     echo "::endgroup::"
+    if [ "$rc" -eq 124 ]; then
+      result=failed reason="Patrol tests did not end within $limit min"
+    elif [ "$rc" -ne 0 ]; then
+      result=failed reason="Patrol tests"
+    fi
   fi
 
   after=$(field "$u" after_cmd)
+  after_marker=$(field "$u" after_marker)
   if [ -n "$after" ]; then
     echo "::group::$id: after ($after)"
-    if ! (cd "$ROOT/functional-test" && timeout 300 bash -c "$after"); then
-      [ "$result" = failed ] || result=failed reason="after_cmd '$after'"
+    if [ -n "$after_marker" ]; then
+      seed "$after" "$after_marker" "$OUT/$id/after.log"
+    else
+      (cd "$ROOT/functional-test" && timeout 300 bash -c "$after")
     fi
+    rc=$?
     echo "::endgroup::"
+    if [ "$rc" -ne 0 ] && [ "$result" = passed ]; then
+      result=failed reason="after_cmd '$after'"
+    fi
   fi
 
   minutes=$(awk -v s="$(($(date +%s) - start))" 'BEGIN { printf "%.1f", s / 60 }')

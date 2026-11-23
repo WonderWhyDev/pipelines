@@ -41,9 +41,13 @@ if E2E_CACHES_JSON="$TMP/none.json" bash "$HERE/passed_units.sh" "main" "$CFG" >
 else ok "a branch name instead of a sha: error"; fi
 
 echo "replaced.sh"
+JOBS=$TMP/jobs
+mkdir -p "$JOBS"
+job() { printf '{"jobs":[{"name":"resolve","conclusion":%s},{"name":"e2e","conclusion":null}]}' "$2" >"$JOBS/$1.json"; }
+for id in 50 100 150 200 250 300; do job "$id" '"success"'; done
 run() { # runs_json_items run_id apps
   printf '{"workflow_runs":[%s]}' "$1" >"$TMP/runs.json"
-  E2E_RUNS_JSON="$TMP/runs.json" bash "$HERE/replaced.sh" "$2" "$3"
+  E2E_RUNS_JSON="$TMP/runs.json" E2E_JOBS_DIR="$JOBS" bash "$HERE/replaced.sh" "$2" "$3"
 }
 mk() { printf '{"id":%s,"display_title":"Deploy_-_main_-_%s","conclusion":%s,"html_url":"u%s"}' "$1" "$2" "$3" "$1"; }
 eq "newer run, same apps" "$(run "$(mk 200 backend+web null)" 100 "backend web")" "200 Deploy_-_main_-_backend+web u200"
@@ -58,6 +62,12 @@ eq "the newest of several" "$(run "$(mk 150 web null),$(mk 300 web null),$(mk 25
 eq "a run name of another format: ignored" \
   "$(run '{"id":200,"display_title":"Web_Pipeline_-_main","conclusion":null,"html_url":"u"}' 100 "web")" ""
 eq "no apps: never replaced" "$(run "$(mk 200 backend+web null)" 100 "")" ""
+job 400 '"failure"'
+eq "a newer run whose resolve failed (mistyped branch): not replaced" "$(run "$(mk 400 web '"failure"')" 100 web)" ""
+job 401 null
+eq "a newer run still resolving: not replaced yet" "$(run "$(mk 401 web null)" 100 web)" ""
+eq "an unresolved newest run is passed over for a resolved one" \
+  "$(run "$(mk 400 web '"failure"'),$(mk 200 web null)" 100 web)" "200 Deploy_-_main_-_web u200"
 echo "not json" >"$TMP/runs.json"
 got=$(E2E_RUNS_JSON="$TMP/runs.json" bash "$HERE/replaced.sh" 100 web 2>/dev/null)
 eq "an answer that is not JSON: nothing, no failure" "$?:$got" "0:"
@@ -83,7 +93,12 @@ case "$1" in
   run)
     name=${2#tool/seed_}
     name=${name%.dart}
-    if [ "${3:-}" = "--off" ]; then echo "[seed-$name] switched off."; exit "${OFF_RC:-0}"; fi
+    echo "seed $name E2E_RUN=${E2E_RUN:-}" >>"$CALLS"
+    if [ "${3:-}" = "--off" ]; then
+      echo "[seed-$name] switched off."
+      if [ -n "${OFF_HANG:-}" ]; then exec sleep 30; fi
+      exit "${OFF_RC:-0}"
+    fi
     case " ${SEED_SILENT:-} " in *" $name "*) exec sleep 30 ;; esac
     echo "[seed-$name] done."
     exec sleep 30 # like a real seed: the Dart VM does not exit
@@ -117,8 +132,8 @@ unit() { # id app_dir base_href targets seeds_json gate after_cmd timezone extra
     --arg gate "$6" --arg after "$7" --arg tz "$8" --arg extra "$9" --argjson mock "${10}" \
     '{id: $id, name: ($id | split(".")[1]), kind: ($id | split(".")[0]), mock: $mock, box: false,
       minutes: 5, first: false, app_dir: $app, base_href: $href, targets: $targets, seeds: $seeds,
-      gate: $gate, after_cmd: $after, video: "on", web_timeout: "1200000", timezone: $tz,
-      extra_args: $extra}'
+      gate: $gate, after_cmd: $after, after_marker: "", video: "on", web_timeout: "1200000",
+      timezone: $tz, extra_args: $extra}'
 }
 seeds() { # name... -> seeds json
   local out="[" sep="" n
@@ -152,7 +167,8 @@ runner() {
       env PATH="$BIN:$PATH" CALLS="$LOG" UNITS="$units" OUT="$TMP/out" E2E_DIR="$HERE" \
         SHA="$SHA" CFG="$CFG" PATROL_MODE=debug COMPOSE_FILES="-f compose.yml -f compose.mock.yml" \
         PROJECT=e2e-1 WEB_PORT=80 TZ=Asia/Kolkata ND_RUN=7 E2E_RUN=7 RUN_ID=100 DEPLOY_APPS= \
-        E2E_CACHES_JSON="$TMP/none.json" E2E_RUNS_JSON="$TMP/runs.json" GITHUB_STEP_SUMMARY= "$@" \
+        E2E_CACHES_JSON="$TMP/none.json" E2E_RUNS_JSON="$TMP/runs.json" E2E_JOBS_DIR="$JOBS" \
+        GITHUB_STEP_SUMMARY= "$@" \
         bash "$HERE/run_units.sh"
   ) >"$TMP/runner.log" 2>&1
   RC=$?
@@ -173,7 +189,12 @@ has "the gate runs" "$LOG" "dart test --file-reporter=json:testReports/results.j
 eq "gate report kept with the unit" "$(cat "$TMP/out/journey.alpha/hdfc-mock-gate-report.html")" "gate report"
 eq "one Patrol run per unit" "$(grep -c '^patrol test' "$LOG")" 2
 has "Patrol gets the unit's targets" "$LOG" "--target patrol_test/suites/b1_test.dart,patrol_test/suites/b2_test.dart"
-has "Patrol gets the build mode and run ids" "$LOG" "--debug --target patrol_test/journey/alpha_test.dart --web-port 3005 --dart-define=ENV=local --dart-define=E2E=true --dart-define=ND_RUN=7 --dart-define=E2E_RUN=7"
+has "Patrol gets the build mode" "$LOG" "--debug --target patrol_test/journey/alpha_test.dart --web-port 3005 --dart-define=ENV=local --dart-define=E2E=true --dart-define=ND_RUN="
+eq "Patrol gets all ten run ids, fixed when the unit starts" \
+  "$(grep -m1 'alpha_test' "$LOG" | grep -oE -- '--dart-define=[A-Z0-9]+_RUN=[0-9]{10} ' | wc -l | tr -d ' ')" 10
+ids=$(grep -m1 'alpha_test' "$LOG" | grep -oE -- '--dart-define=E2E_RUN=[0-9]+' | cut -d= -f3)
+has "the seeds see the same run id" "$LOG" "seed alpha E2E_RUN=$ids"
+has "a default Patrol limit: twice the minutes plus 10, at least 20" "$TMP/runner.log" "limit 20 min"
 has "a suite's timezone and extra args" "$LOG" "--web-timezone Asia/Dubai --web-retries 1"
 has "the default timezone" "$LOG" "--web-timezone Asia/Kolkata --web-browser-args"
 has "reports go to the unit's own dir" "$LOG" "--web-report-dir $TMP/out/journey.alpha/playwright-report"
@@ -203,6 +224,19 @@ hasnt "no Patrol run after a red gate" "$LOG" "alpha_test.dart"
 runner "[$BETA]" OFF_RC=1
 eq "a red after_cmd fails its unit" "$RC" 1
 has "after_cmd is the reason" "$TMP/out/summary.md" "failed: after_cmd"
+
+runner "[$EPS]" PATROL_SLEEP=10 E2E_PATROL_LIMIT_MINUTES=0.05
+eq "a Patrol run over its limit: exit 1" "$RC" 1
+has "a Patrol run over its limit: the reason" "$TMP/out/summary.md" "failed: Patrol tests did not end within 0.05 min"
+
+OFFU=$(unit journey.offu "$WM" /new/ patrol_test/journey/o_test.dart "$(seeds offu)" "" \
+  "dart run tool/seed_offu.dart --off" "" "" false | jq -c '.after_marker = "switched off"')
+started=$(date +%s)
+runner "[$OFFU]" OFF_HANG=1
+eq "an after_cmd that prints its marker, then hangs: passed" "$RC" 0
+if [ $(($(date +%s) - started)) -lt 20 ]; then ok "an after_cmd with a marker is stopped once it prints it"; else
+  bad "an after_cmd with a marker waited for its exit"
+fi
 
 runner "[$DELTA,$EPS]"
 eq "units without the mock: exit 0" "$RC" 0

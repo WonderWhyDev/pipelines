@@ -6,7 +6,8 @@
 #
 # journeys_json  the "legs=" list pick_legs.sh prints for .github/legs/web_journeys.json.
 #                Used fields: name, target, seed_cmd, seed_marker, needs_mock, and
-#                optional video, gate, app_dir, base_href, extra_args, after_cmd.
+#                optional video, gate, app_dir, base_href, extra_args, after_cmd,
+#                after_marker.
 #                The dummy [{"name":"none"}] means no journeys.
 # suites_json    the "legs=" list e2e_suites.sh prints for web (leg, mock,
 #                timezone, suites, seeds, targets). The dummy [{"leg":"none"}]
@@ -109,7 +110,8 @@ jq -nr \
                          and (.seed_cmd | isstr) and (.seed_marker | isstr)
                          and ((.needs_mock // false) | type == "boolean")
                          and optstr("video") and optstr("gate") and optstr("app_dir")
-                         and optstr("base_href") and optstr("extra_args") and optstr("after_cmd"));
+                         and optstr("base_href") and optstr("extra_args") and optstr("after_cmd")
+                         and optstr("after_marker"));
           "journeys_json: every journey needs string name, target, seed_cmd, seed_marker, a boolean needs_mock, and string optional fields")
   | check($ss | all(.[]; type == "object" and (.leg | isstr) and ((.mock // false) | type == "boolean")
                          and (.targets | isstr) and (.seeds | isstr) and optstr("timezone"));
@@ -129,7 +131,7 @@ jq -nr \
           base_href: (.base_href // "/new/"),
           targets: .target,
           seeds: [{cmd: .seed_cmd, marker: .seed_marker}],
-          gate: (.gate // ""), after_cmd: (.after_cmd // ""),
+          gate: (.gate // ""), after_cmd: (.after_cmd // ""), after_marker: (.after_marker // ""),
           video: (.video // "on"), web_timeout: "1200000",
           timezone: "", extra_args: (.extra_args // "")
         } ] as $jn
@@ -143,7 +145,7 @@ jq -nr \
                   | check(test("^[a-z0-9_]+=[^=]+$"); "suites_json: bad seed \"\(.)\" (want name=path)")
                   | capture("^(?<n>[^=]+)=(?<p>.+)$")
                   | {cmd: "dart run \(.p)", marker: "seed-\(.n)] done"}],
-          gate: "", after_cmd: "",
+          gate: "", after_cmd: "", after_marker: "",
           video: "retain-on-failure", web_timeout: "900000",
           timezone: (.timezone // ""), extra_args: ""
         } ] as $sn
@@ -163,7 +165,8 @@ jq -nr \
      | map(.key as $k | .value
            | (.units | sort_by([(if .first then 0 else 1 end), -.minutes, .id])
               | map({id, name, kind, mock, box, minutes, first, app_dir, base_href, targets,
-                     seeds, gate, after_cmd, video, web_timeout, timezone, extra_args})) as $u
+                     seeds, gate, after_cmd, after_marker, video, web_timeout, timezone,
+                     extra_args})) as $u
            | {bin: (($k + 1) | tostring), mock, box,
               minutes: ((.sum * 10 | round) / 10),
               names: ($u | map(.id) | join(" ")), units: $u})) as $bins

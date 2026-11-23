@@ -18,4 +18,4 @@ The matrix legs live in `.github/legs/*.json` (web journeys, android E2E, backen
 A path the folder map has no rule for (a new folder) turns the plan red. Ask the user which tests it needs, then add the rule and a test line; never default it to everything.
 
 Never trigger prod pipeline, or app publish, without manual intervention. 
-E2E suites: each wonderWhy `functional-test/suites/<suite>.json` becomes a CI leg at run time (`.github/actions/e2e_suites`, tests next to it): web in `web_e2e_journey.yml` (job `suites`), android in `0_deploy_mobile.yml` (job `android_suites`, which the store promotions need). A new suite needs no edit here.
+E2E suites: each wonderWhy `functional-test/suites/<suite>.json` becomes a CI leg at run time (`.github/actions/e2e_suites`, tests next to it): web in `web_e2e_journey.yml` (packed with the journeys into runners, job `runner`), android in `0_deploy_mobile.yml` (job `android_suites`, which the store promotions need). A new suite needs no edit here.

@@ -146,16 +146,16 @@ r3=$(bash "$SCRIPT" "$rev" "$S" "$TMP/units.json" "" '["c"]')
 check "input order does not change the bins" "$r1" "$r3"
 
 echo "normalized fields"
-GJ='[{"name":"adv","target":"patrol_test/journey/adv_test.dart","seed_cmd":"dart run tool/seed_journey.dart","seed_marker":"seed-journey] done","needs_mock":true,"video":"on","gate":"test/mock/","after_cmd":"dart run tool/check.dart","app_dir":"flutter/apps/wondermake_web","base_href":"/make/","extra_args":"--foo","report_name":"zz","about":"zz"}]'
+GJ='[{"name":"adv","target":"patrol_test/journey/adv_test.dart","seed_cmd":"dart run tool/seed_journey.dart","seed_marker":"seed-journey] done","needs_mock":true,"video":"on","gate":"test/mock/","after_cmd":"dart run tool/check.dart","after_marker":"checked","app_dir":"flutter/apps/wondermake_web","base_href":"/make/","extra_args":"--foo","report_name":"zz","about":"zz"}]'
 u=$(pack "$GJ" "$NOS" '{"journey.adv":{"minutes":7.5,"first":true}}' | jq -c '.[0].units[0]')
-want='{"id":"journey.adv","name":"adv","kind":"journey","mock":true,"box":false,"minutes":7.5,"first":true,"app_dir":"flutter/apps/wondermake_web","base_href":"/make/","targets":"patrol_test/journey/adv_test.dart","seeds":[{"cmd":"dart run tool/seed_journey.dart","marker":"seed-journey] done"}],"gate":"test/mock/","after_cmd":"dart run tool/check.dart","video":"on","web_timeout":"1200000","timezone":"","extra_args":"--foo"}'
-check "journey with gate, after_cmd, app_dir, base_href, extra_args" "$want" "$u"
+want='{"id":"journey.adv","name":"adv","kind":"journey","mock":true,"box":false,"minutes":7.5,"first":true,"app_dir":"flutter/apps/wondermake_web","base_href":"/make/","targets":"patrol_test/journey/adv_test.dart","seeds":[{"cmd":"dart run tool/seed_journey.dart","marker":"seed-journey] done"}],"gate":"test/mock/","after_cmd":"dart run tool/check.dart","after_marker":"checked","video":"on","web_timeout":"1200000","timezone":"","extra_args":"--foo"}'
+check "journey with gate, after_cmd, after_marker, app_dir, base_href, extra_args" "$want" "$u"
 MJ='[{"name":"plain","target":"t.dart","seed_cmd":"dart run tool/seed_p.dart","seed_marker":"seed-p] done","needs_mock":false}]'
 u=$(pack "$MJ" "$NOS" '{}' | jq -c '.[0].units[0]')
-want='{"id":"journey.plain","name":"plain","kind":"journey","mock":false,"box":false,"minutes":5,"first":false,"app_dir":"flutter/apps/wondermove_web","base_href":"/new/","targets":"t.dart","seeds":[{"cmd":"dart run tool/seed_p.dart","marker":"seed-p] done"}],"gate":"","after_cmd":"","video":"on","web_timeout":"1200000","timezone":"","extra_args":""}'
+want='{"id":"journey.plain","name":"plain","kind":"journey","mock":false,"box":false,"minutes":5,"first":false,"app_dir":"flutter/apps/wondermove_web","base_href":"/new/","targets":"t.dart","seeds":[{"cmd":"dart run tool/seed_p.dart","marker":"seed-p] done"}],"gate":"","after_cmd":"","after_marker":"","video":"on","web_timeout":"1200000","timezone":"","extra_args":""}'
 check "journey defaults" "$want" "$u"
 u=$(pack "$NOJ" "$S" '{"suite.s2":{"minutes":6}}' | jq -c '.[] | .units[] | select(.id == "suite.s2")')
-want='{"id":"suite.s2","name":"s2","kind":"suite","mock":true,"box":false,"minutes":6,"first":false,"app_dir":"flutter/apps/wondermove_web","base_href":"/new/","targets":"patrol_test/suites/z_test.dart","seeds":[{"cmd":"dart run tool/seed_z.dart","marker":"seed-z] done"}],"gate":"","after_cmd":"","video":"retain-on-failure","web_timeout":"900000","timezone":"Asia/Dubai","extra_args":""}'
+want='{"id":"suite.s2","name":"s2","kind":"suite","mock":true,"box":false,"minutes":6,"first":false,"app_dir":"flutter/apps/wondermove_web","base_href":"/new/","targets":"patrol_test/suites/z_test.dart","seeds":[{"cmd":"dart run tool/seed_z.dart","marker":"seed-z] done"}],"gate":"","after_cmd":"","after_marker":"","video":"retain-on-failure","web_timeout":"900000","timezone":"Asia/Dubai","extra_args":""}'
 check "suite: one seed, timezone" "$want" "$u"
 u=$(pack "$NOJ" "$S" '{}' | jq -c '.[] | .units[] | select(.id == "suite.s1") | {seeds, targets, timezone, mock}')
 check "suite: seeds parsed to cmd/marker in the given order" '{"seeds":[{"cmd":"dart run tool/seed_x.dart","marker":"seed-x] done"},{"cmd":"dart run tool/seed_y.dart","marker":"seed-y] done"}],"targets":"patrol_test/suites/x_test.dart,patrol_test/suites/y_test.dart","timezone":"","mock":false}' "$u"
