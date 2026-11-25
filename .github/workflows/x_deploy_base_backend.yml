@@ -47,10 +47,13 @@ jobs:
           key: ${{ runner.os }}-bun-${{ hashFiles('wonderWhy/backend/bun.lock') }}
           restore-keys: ${{ runner.os }}-bun-
 
+      # Bundle only: both callers run this after the lint job's `bun run build` has
+      # type-checked the same commit. Called directly, not via a package.json script,
+      # so any wonderWhy sha builds.
       - working-directory: wonderWhy/backend
         run: |
           bun install --frozen-lockfile
-          bun run build
+          NODE_OPTIONS=--max-old-space-size=6144 bun x vite build
 
       - uses: ./.github/actions/upload_version_file
         with:
