@@ -49,10 +49,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Resolved ${{ inputs.branch }} to $version"
 
-      # The one list of deployed agents. Add a new agent here once its Lambda
-      # exists and it has fixtures/smoke/<agent>.json + .jq.
+      # The one list of deployed zip agents. Add a new agent here once its Lambda
+      # exists and it has fixtures/smoke/<agent>.json + .jq. Image agents
+      # (document-render) are not in it: they deploy in the *_image jobs below.
       - id: agents
-        run: echo 'agents=["detect-lat-long","gps-visits","fuel-reconcile","captcha-ocr","truck-positions","classify-scrap-part","data-assistant","data-query"]' >> "$GITHUB_OUTPUT"
+        run: echo 'agents=["detect-lat-long","gps-visits","fuel-reconcile","captcha-ocr","truck-positions","classify-scrap-part","data-assistant","data-query","document-template"]' >> "$GITHUB_OUTPUT"
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -84,7 +85,7 @@ jobs:
       - name: Every agent has smoke fixtures
         working-directory: wonderWhy/agents
         run: |
-          for agent in $(echo '${{ steps.agents.outputs.agents }}' | jq -r '.[]'); do
+          for agent in $(echo '${{ steps.agents.outputs.agents }}' | jq -r '.[]') document-render; do
             test -f "fixtures/smoke/$agent.json" && test -f "fixtures/smoke/$agent.jq"
           done
 
@@ -108,9 +109,25 @@ jobs:
       AWS_SECRET_KEY: ${{ secrets.AWS_SECRET_KEY }}
       AWS_REGION: ${{ secrets.AWS_REGION }}
 
+  # document-render is a container image (headless Chromium), not a zip.
+  deploy_qa_image:
+    needs: verify
+    if: ${{ !inputs.tests_only }}
+    uses: ./.github/workflows/x_deploy_base_agent_image.yml
+    with:
+      versionToBuild: ${{ needs.verify.outputs.version }}
+      environment: qa
+      agent: document-render
+      functionName: wondermove-agent-document-render
+    secrets:
+      REPO_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+      AWS_ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY }}
+      AWS_SECRET_KEY: ${{ secrets.AWS_SECRET_KEY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+
   # Prod starts only when every agent passed QA.
   deploy_prod:
-    needs: [verify, deploy_qa]
+    needs: [verify, deploy_qa, deploy_qa_image]
     if: ${{ !inputs.tests_only }}
     strategy:
       fail-fast: false
@@ -123,6 +140,21 @@ jobs:
       agent: ${{ matrix.agent }}
       functionName: wondermove-agent-${{ matrix.agent }}
       artifactBucket: magnum.ap-south-1
+    secrets:
+      REPO_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+      AWS_ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY }}
+      AWS_SECRET_KEY: ${{ secrets.AWS_SECRET_KEY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+
+  deploy_prod_image:
+    needs: [verify, deploy_qa, deploy_qa_image]
+    if: ${{ !inputs.tests_only }}
+    uses: ./.github/workflows/x_deploy_base_agent_image.yml
+    with:
+      versionToBuild: ${{ needs.verify.outputs.version }}
+      environment: magnum
+      agent: document-render
+      functionName: wondermove-agent-document-render
     secrets:
       REPO_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
       AWS_ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY }}

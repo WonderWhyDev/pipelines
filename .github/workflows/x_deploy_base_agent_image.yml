@@ -1,0 +1,144 @@
+name: X_Deploy_Base_Agent_Image
+
+# The container-image twin of x_deploy_base_agent.yml, for an agent that does not fit in a
+# zip (document-render ships headless Chromium). The image goes to the agent's own ECR
+# repository (created by deploy/terra/modules/agent_lambda/ecr.tf, named like the function)
+# and the code is switched with `aws lambda update-function-code --image-uri`.
+
+on:
+  workflow_call:
+    inputs:
+      versionToBuild:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+      agent:
+        required: true
+        type: string
+      functionName:
+        required: true
+        type: string
+    secrets:
+      REPO_TOKEN:
+        required: true
+      AWS_ACCESS_KEY:
+        required: true
+      AWS_SECRET_KEY:
+        required: true
+      AWS_REGION:
+        required: true
+
+jobs:
+  deploy:
+    # The function is arm64: build the image natively instead of under QEMU.
+    runs-on: ubuntu-24.04-arm
+    environment:
+      name: ${{ inputs.environment }}
+    env:
+      LOCAL_IMAGE: ${{ inputs.agent }}:${{ inputs.versionToBuild }}
+    steps:
+      # Lint, typecheck and tests already ran once in the caller's verify job.
+      # Here we only build this agent's image from the same commit.
+      - name: Check out agents/ folder
+        uses: actions/checkout@v5
+        with:
+          repository: WonderWhyDev/wonderWhy
+          token: ${{ secrets.REPO_TOKEN }}
+          path: wonderWhy
+          fetch-depth: 1
+          sparse-checkout: 'agents'
+          sparse-checkout-cone-mode: false
+          ref: ${{ inputs.versionToBuild }}
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.5
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('wonderWhy/agents/bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-
+
+      - name: Install dependencies
+        working-directory: wonderWhy/agents
+        run: bun install --frozen-lockfile
+
+      # Before any credential step, like the zip build. The script bundles the handler and
+      # runs `docker build`, tagging the result with the name given.
+      - name: Build the agent image
+        working-directory: wonderWhy/agents
+        run: bash scripts/build-${{ inputs.agent }}.sh "$LOCAL_IMAGE"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Resolve the repository
+        id: repo
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="${account}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com"
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          echo "image=$registry/${{ inputs.functionName }}:${{ inputs.versionToBuild }}" >> "$GITHUB_OUTPUT"
+
+      # The image the function runs now, read back before we switch it, so a smoke-test
+      # failure below can print the exact command to put it back.
+      - name: Resolve previous deployed image
+        run: |
+          aws lambda get-function --function-name "${{ inputs.functionName }}" \
+            --query Code.ImageUri --output text > previous_image.txt
+          echo "Previous deployed image: $(cat previous_image.txt)"
+
+      - name: Push the image to ECR
+        env:
+          IMAGE: ${{ steps.repo.outputs.image }}
+        run: |
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${{ steps.repo.outputs.registry }}"
+          docker tag "$LOCAL_IMAGE" "$IMAGE"
+          docker push "$IMAGE"
+
+      - name: Update Lambda function code
+        run: |
+          aws lambda update-function-code \
+            --function-name "${{ inputs.functionName }}" \
+            --image-uri "${{ steps.repo.outputs.image }}" \
+            --publish
+
+      - name: Wait for the update to finish
+        run: aws lambda wait function-updated --function-name "${{ inputs.functionName }}"
+
+      - name: Smoke test - invoke with a known fixture
+        working-directory: wonderWhy/agents
+        run: |
+          aws lambda invoke \
+            --function-name "${{ inputs.functionName }}" \
+            --cli-binary-format raw-in-base64-out \
+            --payload fileb://fixtures/smoke/${{ inputs.agent }}.json \
+            out.json
+          cat out.json
+          jq -e -f fixtures/smoke/${{ inputs.agent }}.jq out.json
+
+      - name: On failure, print the rollback command
+        if: failure()
+        run: |
+          PREVIOUS=$(cat previous_image.txt 2>/dev/null || echo "none")
+          case "$PREVIOUS" in
+            none|*:bootstrap)
+              echo "No earlier pipeline image is live for ${{ inputs.functionName }} (previous: $PREVIOUS) - this looks like the first deploy. Nothing to roll back to; fix the code and re-run."
+              ;;
+            *)
+              echo "Deploy failed. To roll back ${{ inputs.functionName }} to the previous image, run:"
+              echo ""
+              echo "  aws lambda update-function-code \\"
+              echo "    --function-name ${{ inputs.functionName }} \\"
+              echo "    --image-uri $PREVIOUS \\"
+              echo "    --publish"
+              ;;
+          esac
