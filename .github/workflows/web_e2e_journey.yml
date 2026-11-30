@@ -89,8 +89,9 @@ on:
     secrets:
       REPO_READ_TOKEN:
         required: true
+      # Not used here. The land account's copy of this repo does not have it.
       GHRC_SECRET_KEY:
-        required: true
+        required: false
 
 # IST on the runner, so a seed's "today" is the browser's "today".
 env:

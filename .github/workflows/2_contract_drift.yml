@@ -14,6 +14,8 @@ on:
 
 jobs:
   Contract_Drift:
+    # Only here, not in the land account's copy (4_Mirror_To_Land).
+    if: github.repository == 'WonderWhyDev/pipelines'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

@@ -1,0 +1,57 @@
+# Copies main to the land account's repo, wonderwhyland/pipeline, on every
+# push to main. /land runs 1_Branch_Check there, so land checks use that
+# account's runners and the deploy pipelines here keep this org's 20 job slots.
+#
+# The push uses that repo's deploy key (write access), saved here as the secret
+# LAND_MIRROR_SSH_KEY. This repo's own token cannot do it: it writes only here.
+#
+# The copy has one secret, REPO_READ_TOKEN. A test job that needs another
+# secret needs it there too. Deploy secrets never go there.
+
+name: "4_Mirror_To_Land"
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, in push order, so the newest main is pushed last.
+concurrency:
+  group: mirror-to-land
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Copy main to wonderwhyland/pipeline
+    # The copy has this file too. There it does nothing.
+    if: github.repository == 'WonderWhyDev/pipelines'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Full history: the first push fills an empty repo.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Push main
+        env:
+          KEY: ${{ secrets.LAND_MIRROR_SSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEY" ]; then
+            echo "::error::secret LAND_MIRROR_SSH_KEY is not set"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" >~/.ssh/land_mirror
+          chmod 600 ~/.ssh/land_mirror
+          # GitHub's SSH host keys, read from its API over HTTPS.
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' >~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/land_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git push --force git@github.com:wonderwhyland/pipeline.git "$GITHUB_SHA:refs/heads/main"
+          echo "wonderwhyland/pipeline main is now \`$GITHUB_SHA\`" >>"$GITHUB_STEP_SUMMARY"
