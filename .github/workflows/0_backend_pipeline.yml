@@ -114,6 +114,15 @@ jobs:
       - name: Epoch-only date columns (Prisma schema)
         working-directory: wonderWhy/backend
         run: bun run lint:epoch-columns
+      # An analytics view that copies a rule from app code names the file and its hash in a
+      # "-- copies:" line (backend/prisma/views). A change to that file fails here until the view
+      # is checked and the line refreshed with `bun run lint:views --write`. A branch made before
+      # the script existed skips the step instead of failing.
+      - name: Analytics view copies
+        working-directory: wonderWhy/backend
+        run: |
+          if grep -q '"lint:views"' package.json; then bun run lint:views
+          else echo "No lint:views script on this branch, skipped"; fi
 
   unit_test:
     needs: find_latest_version
