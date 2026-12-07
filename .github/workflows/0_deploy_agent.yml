@@ -53,7 +53,7 @@ jobs:
       # exists and it has fixtures/smoke/<agent>.json + .jq. Image agents
       # (document-render) are not in it: they deploy in the *_image jobs below.
       - id: agents
-        run: echo 'agents=["detect-lat-long","gps-visits","fuel-reconcile","captcha-ocr","truck-positions","classify-scrap-part","data-assistant","data-query","document-template"]' >> "$GITHUB_OUTPUT"
+        run: echo 'agents=["detect-lat-long","gps-visits","fuel-reconcile","captcha-ocr","truck-positions","classify-scrap-part","data-assistant","data-query","document-template","email-inbound"]' >> "$GITHUB_OUTPUT"
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
