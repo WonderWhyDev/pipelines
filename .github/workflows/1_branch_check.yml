@@ -71,6 +71,7 @@ jobs:
       mobile_only: ${{ steps.stacks.outputs.mobile_only }}
       agents: ${{ steps.stacks.outputs.agents }}
       tally: ${{ steps.stacks.outputs.tally }}
+      connector: ${{ steps.stacks.outputs.connector }}
     steps:
       - name: Check out pipelines repo for actions
         uses: actions/checkout@v5
@@ -161,11 +162,20 @@ jobs:
       tests_only: true
     secrets: inherit
 
+  connector:
+    needs: plan
+    if: needs.plan.outputs.connector == 'true'
+    uses: ./.github/workflows/0_deploy_connector.yml
+    with:
+      branch: ${{ needs.plan.outputs.sha }}
+      tests_only: true
+    secrets: inherit
+
   # Red if any part failed or was cancelled; green when every part that ran
   # passed. A part the branch did not need shows as skipped.
   result:
     name: Result
-    needs: [plan, backend, web, e2e_journey, mobile, agents, tally]
+    needs: [plan, backend, web, e2e_journey, mobile, agents, tally, connector]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,89 @@
+name: X_Deploy_Base_Connector
+
+# Builds the WhatsApp connector image (arm64, like the app box) and runs it on the app's EC2 box
+# in docker compose (wonderWhy connectors/deploy). No registry: the image travels to the box as a
+# gzipped `docker save` with the compose file and deploy.sh, through the same copy_to_ec2 step
+# as the backend. deploy.sh replaces the running container (the old one stops before the new one
+# starts, so two copies never hold a session at once), or stops it when the connector is
+# switched off (whatsapp_connector_enabled = false leaves its queue URLs empty).
+# Called with secrets: inherit (EC2 access is the backend's).
+
+on:
+  workflow_call:
+    inputs:
+      versionToBuild:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+
+# One deploy per environment at a time.
+concurrency:
+  group: deploy-connector-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # The box is arm64: build the image natively instead of under QEMU.
+    runs-on: ubuntu-26.04-arm
+    environment:
+      name: ${{ inputs.environment }}
+    env:
+      IMAGE: whatsapp-connector:${{ inputs.versionToBuild }}
+    steps:
+      - name: Check out pipelines repo for actions
+        uses: actions/checkout@v5
+
+      # Lint, typecheck and tests already ran once in the caller's verify job.
+      - name: Check out connectors/ folder
+        uses: actions/checkout@v5
+        with:
+          repository: WonderWhyDev/wonderWhy
+          token: ${{ secrets.REPO_READ_TOKEN }}
+          path: wonderWhy
+          fetch-depth: 1
+          sparse-checkout: 'connectors'
+          sparse-checkout-cone-mode: false
+          ref: ${{ inputs.versionToBuild }}
+
+      # connectors/Dockerfile installs and builds inside the image. --provenance/--sbom off: one
+      # plain image to save.
+      - name: Build the image
+        working-directory: wonderWhy/connectors
+        run: |
+          docker build \
+            --platform linux/arm64 \
+            --provenance=false \
+            --sbom=false \
+            -t "$IMAGE" \
+            .
+
+      - name: Stage the connector payload
+        run: |
+          mkdir connector
+          docker save "$IMAGE" | gzip > connector/image.tar.gz
+          cp wonderWhy/connectors/deploy/compose.yml wonderWhy/connectors/deploy/deploy.sh connector/
+          ls -lh connector
+          zip -r connector.zip connector
+
+      - uses: ./.github/actions/copy_to_ec2
+        with:
+          ec2IP: ${{ secrets.EC2_IP }}
+          awsAccessKeyId: ${{ secrets.AWS_ACCESS_KEY }}
+          awsSecretKey: ${{ secrets.AWS_SECRET_KEY }}
+          awsRegion: ${{ secrets.AWS_REGION }}
+          ec2User: ${{ secrets.EC2_USER }}
+          securityGroupId: ${{ secrets.SECURITY_GROUP_ID }}
+          sshKey: ${{ secrets.SSH_PRIVATE_KEY_FOR_EC2 }}
+          fileToCopy: ./connector.zip
+          destination: ~/connector.zip
+          runScript: |
+            set -e
+            rm -rf /tmp/connector_unzip
+            mkdir -p /tmp/connector_unzip ~/wonderwhy_connector
+            unzip -o ~/connector.zip -d /tmp/connector_unzip
+            cp -f /tmp/connector_unzip/connector/* ~/wonderwhy_connector/
+            rm -rf /tmp/connector_unzip ~/connector.zip
+            cd ~/wonderwhy_connector
+            sh ./deploy.sh "${{ inputs.versionToBuild }}" image.tar.gz

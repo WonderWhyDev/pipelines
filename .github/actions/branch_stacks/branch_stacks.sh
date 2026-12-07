@@ -11,7 +11,7 @@
 #                                    a wonderWhy checkout (the tests use a fake one)
 #
 # Prints key=value lines for $GITHUB_OUTPUT: sha=, base=, files= (git modes only),
-# then for each part (backend web e2e mobile agents tally):
+# then for each part (backend web e2e mobile agents tally connector):
 #   <part>=true|false     whether the part's pipeline runs at all
 #   <part>_only=<units>   which of its jobs and legs run; empty = all of them
 # and unknown=<paths>, the paths no rule below knows. Any unknown path exits 3
@@ -25,7 +25,7 @@
 #   web      lint:<app>, unit
 #   e2e      journey:<leg> (.github/legs/web_journeys.json), suite:<leg>
 #   mobile   lint, unit, e2e:<leg> (.github/legs/android_e2e.json), suite:<leg>
-#   agents and tally run whole or not at all.
+#   agents, tally and connector run whole or not at all.
 #
 # The map, first rule that matches a path wins:
 #   README.md / CLAUDE.md anywhere, any .claude/ folder   nothing
@@ -48,6 +48,7 @@
 #   package.json, yarn.lock, bun.lock, .yarnrc.yml        backend (the root
 #                                                         workspace serves only it)
 #   agents/                                               agents
+#   connectors/ (the WhatsApp connector)                  connector
 #   <app>/patrol_test/ of wondermove_web, wondermake_web
 #     and wondermove_mobile                               the app's lint (Dart files)
 #                                                         and the legs that use the file
@@ -77,7 +78,7 @@
 # leg of its area. A deleted suite file runs nothing.
 set -euo pipefail
 
-PARTS="backend web e2e mobile agents tally"
+PARTS="backend web e2e mobile agents tally connector"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LEGS_DIR=${LEGS_DIR:-$HERE/../../legs}
 
@@ -206,6 +207,7 @@ parts_for() {
     compose.session.yml) ;;
     package.json | yarn.lock | bun.lock | .yarnrc.yml) echo "backend:*" ;;
     agents/*) echo "agents:*" ;;
+    connectors/*) echo "connector:*" ;;
     "$WEB"/patrol_test/*) app_test "$1" "$WEB" web:lint:wondermove_web "e2e:*" ;;
     "$MAKE"/patrol_test/*) app_test "$1" "$MAKE" web:lint:wondermake_web "e2e:*" ;;
     "$MOBILE"/patrol_test/*) app_test "$1" "$MOBILE" mobile:lint "mobile:e2e:* mobile:suite:*" ;;

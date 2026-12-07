@@ -57,6 +57,9 @@ outputs:
   tally:
     description: Run the tally sync tests
     value: ${{ steps.map.outputs.tally }}
+  connector:
+    description: Run the WhatsApp connector tests
+    value: ${{ steps.map.outputs.connector }}
 
 runs:
   using: composite

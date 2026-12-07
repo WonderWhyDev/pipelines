@@ -1,0 +1,111 @@
+name: "0_Deploy_Connector"
+run-name: Deploy_Connector_-_${{ inputs.branch || 'main' }}
+
+# The WhatsApp connector (wonderWhy: connectors/): one container in docker compose on the app's
+# EC2 box that holds the linked WhatsApp sessions. Tests run once in verify; the deploy jobs
+# build the arm64 image and run it on the box (X_Deploy_Base_Connector). QA first, then prod
+# (environment magnum, which waits for approval).
+#
+# The queues, the session table and key and the log group come from
+# deploy/terra/modules/whatsapp_connector. While `whatsapp_connector_enabled` is false the deploy
+# copies the image to the box and stops the container.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'wonderWhy branch to build/test/deploy'
+        required: true
+        type: string
+        default: main
+  # 1_Branch_Check calls this with tests_only: true, so only verify runs.
+  # A manual run has no tests_only input, and !null is true, so it deploys.
+  workflow_call:
+    inputs:
+      branch:
+        description: 'wonderWhy commit or branch to test'
+        required: true
+        type: string
+      tests_only:
+        description: 'Skip every deploy job'
+        type: boolean
+        default: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out connectors/ folder
+        uses: actions/checkout@v5
+        with:
+          repository: WonderWhyDev/wonderWhy
+          token: ${{ secrets.REPO_READ_TOKEN }}
+          path: wonderWhy
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+          sparse-checkout: 'connectors'
+          sparse-checkout-cone-mode: false
+
+      - id: version
+        working-directory: wonderWhy
+        run: |
+          version=$(git rev-parse HEAD)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Resolved ${{ inputs.branch }} to $version"
+
+      # Node is the runtime and runs tsc, eslint and vitest; bun only installs the packages.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.8.1'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('wonderWhy/connectors/bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+
+      - name: Install dependencies
+        working-directory: wonderWhy/connectors
+        run: bun install --frozen-lockfile
+
+      - name: Lint
+        working-directory: wonderWhy/connectors
+        run: bun run lint
+
+      - name: Typecheck
+        working-directory: wonderWhy/connectors
+        run: bun run typecheck
+
+      - name: Unit tests
+        working-directory: wonderWhy/connectors
+        run: bun run test
+
+      - name: Build
+        working-directory: wonderWhy/connectors
+        run: bun run build
+
+  deploy_qa:
+    needs: verify
+    if: ${{ !inputs.tests_only }}
+    uses: ./.github/workflows/x_deploy_base_connector.yml
+    with:
+      versionToBuild: ${{ needs.verify.outputs.version }}
+      environment: qa
+    secrets: inherit
+
+  # Prod starts only when QA passed, then waits for approval (environment magnum).
+  deploy_prod:
+    needs: [verify, deploy_qa]
+    if: ${{ !inputs.tests_only }}
+    uses: ./.github/workflows/x_deploy_base_connector.yml
+    with:
+      versionToBuild: ${{ needs.verify.outputs.version }}
+      environment: magnum
+    secrets: inherit

@@ -73,7 +73,7 @@ TOLL_BRANCH=(functional-test/suites/toll.json functional-test/suites/gst.json fu
 # short: map output -> "backend web[lint:x] e2e[suite:y] unknown[path]"
 short() {
   awk '
-    /^(backend|web|e2e|mobile|agents|tally)=/ { k = substr($0, 1, index($0, "=") - 1); run[k] = substr($0, index($0, "=") + 1); order[++n] = k }
+    /^(backend|web|e2e|mobile|agents|tally|connector)=/ { k = substr($0, 1, index($0, "=") - 1); run[k] = substr($0, index($0, "=") + 1); order[++n] = k }
     /^[a-z0-9]+_only=/ { k = substr($0, 1, index($0, "_only=") - 1); only[k] = substr($0, index($0, "=") + 1) }
     /^unknown=/ { unk = substr($0, index($0, "=") + 1) }
     END {
@@ -109,6 +109,8 @@ expect "root lock: backend only" "backend" yarn.lock
 expect "root bun lock: backend only" "backend" bun.lock
 expect "root package.json: backend only" "backend" package.json
 expect "agents" "agents" agents/fuel-reconcile/src/index.ts
+expect "connector" "connector" connectors/src/index.ts connectors/package.json connectors/Dockerfile
+expect "connector docs: nothing" "" connectors/README.md connectors/CLAUDE.md
 expect "web app code" "web e2e" flutter/apps/wondermove_web/lib/main.dart
 expect "make web app code" "web e2e" flutter/apps/wondermake_web/lib/main.dart
 expect "mobile app code" "mobile" flutter/apps/wondermove_mobile/lib/main.dart
@@ -215,6 +217,7 @@ has "web=false" "backend change does not run web"
 OUT=$(cd "$TMP/ww" && bash "$SCRIPT" all)
 has "files=all" "all: no diff"
 has "tally=true" "all: tally runs"
+has "connector=true" "all: connector runs"
 has "web=true" "all: web runs"
 has "web_only=" "all: all of web"
 
