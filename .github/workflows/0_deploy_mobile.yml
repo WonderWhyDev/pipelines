@@ -236,7 +236,7 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: "temurin"
-          java-version: "17"
+          java-version: "21"
 
       # Holds both the downloaded dependencies and, since the app sets
       # org.gradle.caching=true, the task-output build cache under
@@ -540,7 +540,7 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: "temurin"
-          java-version: "17"
+          java-version: "21"
 
       - name: Cache Gradle packages
         if: matrix.leg != 'none'
