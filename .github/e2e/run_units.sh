@@ -72,14 +72,15 @@ export PATROL_ANALYTICS_ENABLED=false
 # from the environment and its Patrol test from the dart-defines; each leg reads
 # only its own: ND_RUN No Driver, MK_RUN WonderMake, TR_RUN trading, TB_RUN
 # transporter and fuel bills, TP_RUN transporter portal, LV_RUN lease, DO_RUN
-# driver onboarding, CT_RUN and MH_RUN container trips and monthly hire,
+# driver onboarding, CT_RUN, MH_RUN and RS_RUN container trips, monthly hire
+# and its Reach Stacker journey,
 # E2E_RUN the suites.
 DEFINES=()
 fix_run_ids() {
   local now v
   now=$(date +%s)
   DEFINES=()
-  for v in ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN E2E_RUN; do
+  for v in ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN RS_RUN E2E_RUN; do
     export "$v=$now"
     DEFINES+=("--dart-define=$v=$now")
   done
