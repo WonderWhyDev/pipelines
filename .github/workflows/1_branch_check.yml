@@ -105,7 +105,7 @@ jobs:
   backend:
     needs: plan
     if: needs.plan.outputs.backend == 'true'
-    uses: ./.github/workflows/0_backend_pipeline.yml
+    uses: ./.github/workflows/x_backend_pipeline.yml
     with:
       branch: ${{ needs.plan.outputs.sha }}
       tests_only: true
@@ -115,7 +115,7 @@ jobs:
   web:
     needs: plan
     if: needs.plan.outputs.web == 'true'
-    uses: ./.github/workflows/0_web_pipeline.yml
+    uses: ./.github/workflows/x_web_pipeline.yml
     with:
       branch: ${{ needs.plan.outputs.sha }}
       tests_only: true

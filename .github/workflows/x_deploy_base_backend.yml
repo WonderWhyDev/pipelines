@@ -1,6 +1,6 @@
 name: X_Deploy_Base_Backend
 # Build the backend at one commit and deploy it to one environment.
-# Called by 0_backend_pipeline.yml (environment qa, after the tests) and by
+# Called by x_backend_pipeline.yml (environment qa, after the tests) and by
 # 0_deploy.yml (environment magnum, prod, after the web E2E). The caller passes
 # its secrets with secrets: inherit.
 on:

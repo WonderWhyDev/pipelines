@@ -9,7 +9,7 @@ There is nothing other than
 
 In Workflows, name starting with "base_" are reusable workflows. not triggered directly.
 
-0_Deploy is the one run per commit: it calls 0_Backend_Pipeline and 0_Web_Pipeline (tests + QA deploy), runs the web E2E once, then the two prod deploys. Those two pipelines are no longer dispatched by hand.
+0_Deploy is the one run per commit: it calls X_Backend_Pipeline and X_Web_Pipeline (tests + QA deploy), runs the web E2E once, then the two prod deploys. Those two pipelines are no longer dispatched by hand.
 
 The 0_* pipelines can also be called with `tests_only: true`: their test jobs run and every deploy or store job is skipped. 1_Branch_Check does this to test a wonderWhy branch without deploying it; its folder map is `.github/actions/branch_stacks/branch_stacks.sh` (tests next to it). A new deploy job in a 0_* pipeline needs `if: ${{ !inputs.tests_only }}`.
 
