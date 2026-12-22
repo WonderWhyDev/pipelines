@@ -42,6 +42,20 @@
 # false, when it sets extra_args (Patrol flags), or when its app's tests do
 # not read those ids yet.
 #
+# Recording (E2E_RECORD=true, web_e2e_journey.yml input record): which backend
+# and app source each leg uses. Legs that passed before run too, and Patrol's
+# time limit is doubled. usage/backend.cjs in the backend (compose.usage.yml) is
+# asked for a snapshot before the leg's seeds (<leg>.boot: what ran since the
+# backend started) and after its tests (<leg>.leg); Patrol writes each test's
+# raw web coverage (usage/patrol.cjs in its Playwright run keeps it whole), which
+# usage/app.mjs reads while the tests run. Results:
+#   $OUT/<leg>/used-backend.json  {sha, leg, passed, boot, used}
+#   $OUT/<leg>/used-app.json      {sha, leg, passed, tests}
+# Both say complete: true or false; used-app.json lists in missing why not.
+# A recording fault never changes a leg's result: it is a warning, and the file
+# it spoils is left out (a test without coverage is null in used-app.json).
+# Recording builds in debug: in profile, inlining and missing maps hide files.
+#
 # In a Deploy run (DEPLOY_APPS set), a newer Deploy run of the same apps
 # replaces this one (replaced.sh). It is asked before the first unit and then
 # every minute; when it answers, the running Patrol run or gate is killed and
@@ -57,6 +71,8 @@
 #   COMPOSE_FILES PROJECT WEB_PORT   the docker stack
 #   TZ                           the browser's timezone unless a unit sets one
 #   E2E_COMPILE_ONCE             false: a Patrol run and a compile per leg
+#   E2E_RECORD                   true: record the code each leg uses
+#   E2E_USAGE_DIR                the backend recorder's folder, mounted at /usage
 #
 # Writes $OUT/passed.txt (the units that passed now, one per line) and
 # $OUT/summary.md. Exits 1 when a unit failed or the run was replaced.
@@ -74,6 +90,20 @@ SERVE_WAIT=${E2E_SERVE_WAIT_SECONDS:-1200} # compile and serve one app
 # --lang=en-US: headless chromium otherwise gives Flutter a malformed
 # navigator.languages and the engine throws before any test runs.
 BROWSER_ARGS='["--no-sandbox","--enable-unsafe-swiftshader","--lang=en-US","--accept-lang=en-US"]'
+RECORD=${E2E_RECORD:-false}
+if [ "$RECORD" = true ] && [ "$PATROL_MODE" != debug ]; then
+  echo "Recording builds the app in debug, not $PATROL_MODE."
+  PATROL_MODE=debug
+fi
+USAGE_DIR=${E2E_USAGE_DIR:-$OUT/.usage}
+USAGE_WAIT=${E2E_USAGE_WAIT_SECONDS:-30}        # for a backend snapshot
+USAGE_READ_SECONDS=${E2E_USAGE_READ_SECONDS:-30} # between reads of raw coverage
+RAW=""        # this leg's raw app coverage; empty = not recording
+RAW_APP=""    # the app folder that leg tests
+BOOT_ID=""    # the recorder that gave this leg's boot snapshot
+READER_PID="" # reads $RAW while the tests run
+# For a recorded Playwright run: preloads the hook that keeps its coverage whole.
+USAGE_NODE_OPTIONS="${NODE_OPTIONS:-} --require \"$E2E_DIR/usage/patrol.cjs\""
 RUN_VARS="ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN RS_RUN E2E_RUN"
 REAL_NPX=$(command -v npx || true)
 
@@ -120,7 +150,10 @@ patrol_limit() { # minutes
     echo "$E2E_PATROL_LIMIT_MINUTES"
     return
   fi
-  awk -v m="$1" 'BEGIN { l = 2 * m + 10; if (l < 20) l = 20; printf "%d", l + 0.999 }'
+  # Recording: each test also writes its coverage, within the run's limit.
+  local factor=1
+  [ "$RECORD" != true ] || factor=2
+  awk -v m="$1" -v f="$factor" 'BEGIN { l = 2 * m + 10; if (l < 20) l = 20; printf "%d", f * l + 0.999 }'
 }
 
 replaced() { [ -s "$STOP" ]; }
@@ -235,7 +268,10 @@ patrol_run() { # id app_dir targets video web_timeout timezone extra_args limit_
   # shellcheck disable=SC2206 # extra_args is a flat list of flags from the legs file
   [ -z "$extra" ] || extra_args=($extra)
   free_port
-  (cd "$ROOT/$dir" && in_group timeout --kill-after=60 "${limit}m" patrol test -d chrome \
+  (cd "$ROOT/$dir" &&
+    { [ -z "$RAW" ] || export PATROL_WEB_COVERAGE_DIR="$RAW" PATROL_WEB_REPORTER='["html","json"]' \
+      NODE_OPTIONS="$USAGE_NODE_OPTIONS"; } &&
+    in_group timeout --kill-after=60 "${limit}m" patrol test -d chrome \
     "--$PATROL_MODE" \
     --target "$targets" \
     --web-port 3005 \
@@ -389,7 +425,13 @@ run_ids_state() { # file
 # A leg's tests on the served app: Patrol's own Playwright spec, with the
 # settings `patrol test` would hand it for this leg.
 playwright_run() { # id unit limit_minutes
-  local id=$1 u=$2 limit=$3 tz
+  local id=$1 u=$2 limit=$3 tz reporter='["list","html"]'
+  local -a record_env=()
+  if [ -n "$RAW" ]; then
+    # results.json names the tests that ran. html empties its folder, so first.
+    reporter='["list","html","json"]'
+    record_env=("PATROL_WEB_COVERAGE_DIR=$RAW" "NODE_OPTIONS=$USAGE_NODE_OPTIONS")
+  fi
   tz=$(field "$u" timezone)
   run_ids_state "$OUT/$id/run-ids.json"
   (cd "$RUNNER_DIR" && in_group timeout --kill-after=60 "${limit}m" env \
@@ -400,7 +442,8 @@ playwright_run() { # id unit limit_minutes
     PATROL_WEB_TIMEZONE="${tz:-$BROWSER_TZ}" \
     PATROL_WEB_BROWSER_ARGS="$BROWSER_ARGS" \
     PATROL_WEB_STORAGE_STATE="$OUT/$id/run-ids.json" \
-    PATROL_WEB_REPORTER='["list","html"]' \
+    PATROL_WEB_REPORTER="$reporter" \
+    ${record_env[@]+"${record_env[@]}"} \
     PATROL_TEST_RESULTS_DIR="$OUT/$id/test-results" \
     PATROL_TEST_REPORT_DIR="$OUT/$id/playwright-report" \
     "$REAL_NPX" playwright test tests/test.spec.ts --grep "$(leg_grep "$(field "$u" targets)")")
@@ -408,11 +451,121 @@ playwright_run() { # id unit limit_minutes
 
 field() { jq -r --arg k "$2" '.[$k] // ""' <<<"$1"; }
 
-passed_before=" $(bash "$E2E_DIR/passed_units.sh" "$SHA" "$CFG" || true) "
+# --- Recording (see the header) ---
+
+usage_warning() { echo "::warning::$1: $2"; }
+
+# Ask the backend's recorder for a snapshot: $USAGE_DIR/<name>.json.
+usage_take() { # name
+  local try
+  rm -f "$USAGE_DIR/$1.json"
+  : >"$USAGE_DIR/$1.take" || return 1
+  for ((try = 0; try < USAGE_WAIT * 5; try++)); do
+    [ ! -f "$USAGE_DIR/$1.json" ] || break
+    sleep 0.2
+  done
+  rm -f "$USAGE_DIR/$1.take"
+  # An empty answer is a fault too: it must not look like "nothing was used".
+  jq -e 'type == "object" and length > 0' "$USAGE_DIR/$1.json" >/dev/null 2>&1
+}
+
+# Changes when the backend starts again.
+recorder_id() { cat "$USAGE_DIR/recorder.id" 2>/dev/null || echo unknown; }
+
+read_coverage() { # app.mjs arguments
+  (cd "$ROOT" && timeout 600 node "$E2E_DIR/usage/app.mjs" "$@")
+}
+
+stop_reader() {
+  [ -n "$READER_PID" ] || return 0
+  touch "$RAW/.stop"
+  wait "$READER_PID" 2>/dev/null
+  READER_PID=""
+}
+
+# Before a leg's seeds.
+usage_start() { # id app_dir
+  RAW_APP=$2
+  mkdir -p "$USAGE_DIR"
+  rm -f "$OUT/$1/used-backend.json" "$OUT/$1/used-app.json" "$USAGE_DIR/$1".*
+  BOOT_ID=""
+  if usage_take "$1.boot"; then
+    BOOT_ID=$(recorder_id)
+  else
+    usage_warning "$1" "used-backend.json is missing: the backend recorder gave no boot snapshot"
+  fi
+  RAW=$OUT/.raw/$1
+  rm -rf "$RAW"
+  mkdir -p "$RAW"
+  (
+    waited=0
+    while [ ! -e "$RAW/.stop" ]; do
+      sleep 1
+      waited=$((waited + 1))
+      [ "$waited" -ge "$USAGE_READ_SECONDS" ] || continue
+      waited=0
+      read_coverage --partial "$RAW_APP" "$RAW" "$RAW/.app.json" >/dev/null 2>&1
+    done
+  ) &
+  READER_PID=$!
+}
+
+# After a leg's tests, before its after_cmd.
+usage_collect() { # id
+  local said rc
+  if [ -n "$BOOT_ID" ]; then
+    if ! usage_take "$1.leg"; then
+      usage_warning "$1" "used-backend.json is missing: the backend recorder gave no snapshot of the leg"
+      BOOT_ID=""
+    elif [ "$(recorder_id)" != "$BOOT_ID" ]; then
+      usage_warning "$1" "used-backend.json is missing: the backend started again during the leg, so what ran before is lost"
+      BOOT_ID=""
+    fi
+  fi
+  stop_reader
+  said=$(read_coverage "$RAW_APP" "$RAW" "$RAW/.app.json" "$OUT/$1/playwright-report/results.json" 2>&1)
+  rc=$?
+  said=$(tr '\n' ' ' <<<"$said")
+  case "$rc" in
+    0) ;;
+    2) usage_warning "$1" "used-app.json is incomplete: $said" ;;
+    *)
+      rm -f "$RAW/.app.json"
+      usage_warning "$1" "used-app.json is missing (exit $rc): $said"
+      ;;
+  esac
+}
+
+# Once the leg's result is known.
+usage_write() { # id passed
+  if [ -n "$BOOT_ID" ]; then
+    jq -cn --arg sha "$SHA" --arg leg "$1" --argjson passed "$2" \
+      --slurpfile boot "$USAGE_DIR/$1.boot.json" --slurpfile used "$USAGE_DIR/$1.leg.json" \
+      '{sha: $sha, leg: $leg, passed: $passed, complete: true, boot: $boot[0], used: $used[0]}' >"$OUT/$1/used-backend.json" || {
+      rm -f "$OUT/$1/used-backend.json"
+      usage_warning "$1" "used-backend.json is missing: it could not be written"
+    }
+  fi
+  if [ -f "$RAW/.app.json" ]; then
+    jq -cn --arg sha "$SHA" --arg leg "$1" --argjson passed "$2" \
+      --slurpfile tests "$RAW/.app.json" --slurpfile missing "$RAW/.app.json.missing" \
+      '{sha: $sha, leg: $leg, passed: $passed, complete: ($missing[0] == []), missing: $missing[0], tests: $tests[0]}' \
+      >"$OUT/$1/used-app.json" || {
+      rm -f "$OUT/$1/used-app.json"
+      usage_warning "$1" "used-app.json is missing: it could not be written"
+    }
+  fi
+  rm -rf "$RAW" "$USAGE_DIR/$1".*
+}
+
+# A recording runs every leg, so none counts as passed before.
+passed_before=" "
+[ "$RECORD" = true ] || passed_before=" $(bash "$E2E_DIR/passed_units.sh" "$SHA" "$CFG" || true) "
 
 watch_pid=""
 cleanup() {
   stop_server
+  stop_reader
   if [ -n "$watch_pid" ]; then kill "$watch_pid" 2>/dev/null; fi
 }
 trap cleanup EXIT
@@ -476,6 +629,8 @@ for ((i = 0; i < count; i++)); do
   fi
   ran=$((ran + 1))
 
+  [ "$RECORD" != true ] || usage_start "$id" "$(field "$u" app_dir)"
+
   if [ "$result" = passed ]; then
     n=$(jq '.seeds | length' <<<"$u")
     for ((s = 0; s < n; s++)); do
@@ -530,6 +685,8 @@ for ((i = 0; i < count; i++)); do
     fi
   fi
 
+  if [ "$RECORD" = true ] && ! replaced; then usage_collect "$id"; fi
+
   after=$(field "$u" after_cmd)
   after_marker=$(field "$u" after_marker)
   if [ -n "$after" ]; then
@@ -544,6 +701,10 @@ for ((i = 0; i < count; i++)); do
     if [ "$rc" -ne 0 ] && [ "$result" = passed ]; then
       result=failed reason="after_cmd '$after'"
     fi
+  fi
+
+  if [ "$RECORD" = true ] && ! replaced; then
+    usage_write "$id" "$([ "$result" = passed ] && echo true || echo false)"
   fi
 
   minutes=$(awk -v s="$(($(date +%s) - start))" 'BEGIN { printf "%.1f", s / 60 }')

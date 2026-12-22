@@ -34,6 +34,11 @@
 # re-run of a red runner runs only its red legs. So a commit's leg passes once,
 # whichever run passed it: a Deploy, a Branch_Check or a re-run.
 #
+# Recording (input record, only by hand): also records which backend and app
+# source files each leg uses, into the artifacts e2e-usage-<runner>-<attempt>,
+# and runs the legs that passed before too. It builds in debug and records no
+# leg as passed. See .github/e2e/run_units.sh.
+#
 # Called by 0_deploy.yml (with deploy_apps) and 1_branch_check.yml (with only:
 # the legs a branch's changes use), and runnable by hand. In a Deploy run, a
 # newer Deploy run of the same apps replaces this one: its plan stops, and its
@@ -70,6 +75,11 @@ on:
         required: false
         type: string
         default: ''
+      record:
+        description: 'Also record which backend and app files each leg uses (artifacts e2e-usage-*); legs that passed before run too'
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -202,14 +212,14 @@ jobs:
           journeys: ${{ steps.journeys.outputs.legs }}
           suites: ${{ steps.legs.outputs.legs }}
           units_file: .github/e2e/web_e2e_units.json
-          passed: ${{ steps.passed.outputs.passed }}
+          passed: ${{ inputs.record != true && steps.passed.outputs.passed || '' }}
           box_legs: ${{ vars.E2E_BOX_LEGS || '[]' }}
           cap: '17.5'
 
       - name: Show the plan
         env:
           BINS: ${{ steps.pack.outputs.bins }}
-          PASSED: ${{ steps.passed.outputs.passed }}
+          PASSED: ${{ inputs.record != true && steps.passed.outputs.passed || '' }}
         run: |
           {
             echo "### Web E2E plan"
@@ -238,7 +248,8 @@ jobs:
     runs-on: ${{ matrix.box && 'ww-e2e' || 'ubuntu-24.04' }}
     # About 20 minutes normally. Each leg's Patrol run has its own limit
     # (run_units.sh), so one hung leg ends as red and the rest still run.
-    timeout-minutes: 90
+    # A recording takes longer: each test also writes its coverage.
+    timeout-minutes: ${{ inputs.record && 180 || 90 }}
     permissions:
       actions: read
       contents: read
@@ -252,7 +263,7 @@ jobs:
     env:
       COMPOSE_FILES: >-
         ${{ matrix.mock && '-f compose.yml -f compose.local.yml -f compose.mock.yml'
-                        || '-f compose.yml -f compose.local.yml' }}
+                        || '-f compose.yml -f compose.local.yml' }}${{ inputs.record && ' -f pipelines/.github/e2e/usage/compose.usage.yml' || '' }}
       PROJECT: e2e-${{ matrix.bin }}
       # compose.local.yml publishes nginx on ${WEB_PORT} and requires it to be set,
       # so that a developer box cannot silently grab the shared host port. A CI
@@ -276,6 +287,18 @@ jobs:
         with:
           path: pipelines
           sparse-checkout: .github/e2e
+
+      # Before the stack: compose.usage.yml needs both folders, and the results
+      # folder must be ours, not one docker creates as root.
+      - name: Set up the recording
+        if: inputs.record
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/e2e-out/.usage"
+          {
+            echo "E2E_RECORD=true"
+            echo "E2E_USAGE_BIN=$GITHUB_WORKSPACE/pipelines/.github/e2e/usage"
+            echo "E2E_USAGE_DIR=$GITHUB_WORKSPACE/e2e-out/.usage"
+          } >>"$GITHUB_ENV"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -385,7 +408,9 @@ jobs:
       # .github/e2e/passed_units.sh for the key.
       - name: Name the pass record
         id: record
-        if: always()
+        # A recording's legs ran with doubled limits and hooks: no pass marks.
+        # inputs.record is null in a called run, which records them.
+        if: always() && inputs.record != true
         env:
           SHA: ${{ needs.plan.outputs.sha }}
           CFG: ${{ needs.plan.outputs.cfg }}
@@ -429,6 +454,15 @@ jobs:
           name: e2e-runner-${{ matrix.bin }}-videos-${{ github.run_attempt }}
           path: e2e-out/*/test-results/**/*.webm
           if-no-files-found: ignore
+
+      # Per leg: used-backend.json and used-app.json (run_units.sh).
+      - name: Upload what each leg used
+        if: always() && inputs.record
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-usage-${{ matrix.bin }}-${{ github.run_attempt }}
+          path: e2e-out/*/used-*.json
+          if-no-files-found: warn
 
       - name: Dump container logs on failure
         if: failure()

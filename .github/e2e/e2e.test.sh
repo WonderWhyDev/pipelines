@@ -127,11 +127,13 @@ target=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) target=$2; shift ;;
-    --web-report-dir) mkdir -p "$2" && echo report >"$2/index.html"; shift ;;
+    --web-report-dir) mkdir -p "$2" && echo report >"$2/index.html"; report=$2; shift ;;
   esac
   shift
 done
+web-coverage "${report:-}"
 if [ -n "${PATROL_SLEEP:-}" ]; then sleep "$PATROL_SLEEP"; fi
+[ -z "${RESTARTS:-}" ] || echo restarted >"$E2E_USAGE_DIR/recorder.id"
 case "$target" in *"${PATROL_FAIL:-no-such-target}"*) exit 1 ;; esac
 exit 0
 EOF
@@ -142,6 +144,20 @@ cat >"$BIN/docker" <<'EOF'
 echo "docker $*" >>"$CALLS"
 case " $* " in *" exec "*) exit "${DOCKER_EXEC_RC:-0}" ;; esac
 exit 0
+EOF
+# What a Playwright run is given to record with, and then, as Patrol's web
+# runner does, one raw coverage file and results.json.
+cat >"$BIN/web-coverage" <<'EOF'
+#!/usr/bin/env bash
+echo "web-env coverage=${PATROL_WEB_COVERAGE_DIR-unset} reporter=${PATROL_WEB_REPORTER-unset}" >>"$CALLS"
+[ -n "${PATROL_WEB_COVERAGE_DIR:-}" ] || exit 0
+[ -z "${NO_COVERAGE:-}" ] || exit 0
+cp "${CALLS%/*}/raw.json" "$PATROL_WEB_COVERAGE_DIR/t1.json"
+: >"$PATROL_WEB_COVERAGE_DIR/.hooked"
+echo "preload ${NODE_OPTIONS-unset}" >>"$CALLS"
+[ -z "${NO_RESULTS:-}" ] || exit 0
+mkdir -p "$1" &&
+  echo '{"suites":[{"specs":[{"id":"t1","title":"opens home","tests":[{"results":[{"status":"passed"}]}]}]}]}' >"$1/results.json"
 EOF
 # The real npx: a leg's Playwright run on the served app.
 cat >"$BIN/npx" <<'EOF'
@@ -160,6 +176,7 @@ echo "npx $* @${PWD##*/} tz=${PATROL_WEB_TIMEZONE:-} video=${PATROL_WEB_VIDEO:-}
 if [ -n "${PATROL_TEST_REPORT_DIR:-}" ]; then
   mkdir -p "$PATROL_TEST_REPORT_DIR" && echo report >"$PATROL_TEST_REPORT_DIR/index.html"
 fi
+web-coverage "${PATROL_TEST_REPORT_DIR:-}"
 if [ -n "${NPX_SLEEP:-}" ]; then sleep "$NPX_SLEEP"; fi
 case "$grep" in *"${NPX_FAIL:-no-such-group}"*) exit 1 ;; esac
 exit 0
@@ -492,6 +509,151 @@ if [ "$took" -lt 15 ]; then ok "served once, replaced while running: the leg's P
 fi
 has "served once, replaced while running: the leg is marked" "$TMP/out/summary.md" "| journey.alpha | stopped: replaced |"
 eq "served once, replaced while running: the server is stopped" "$(alive "$TMP/serve.pids")" ""
+once_apps
+
+echo "run_units.sh: recording"
+echo 'name: wondermove_web' >"$WW/$WM/pubspec.yaml"
+# One compiled function, mapped to line 1 of the app's home.dart.
+jq -nc '{entries: [{url: "http://localhost/packages/wondermove_web/home.dart.lib.js", scriptId: "1",
+  source: "function f() {}\n",
+  sourceMap: ({version: 3, sources: ["home.dart"], names: [], mappings: "AAAA"} | tojson),
+  functions: [{functionName: "f", ranges: [{startOffset: 0, endOffset: 15, count: 1}]}]}]}' >"$TMP/raw.json"
+# A new folder per case for the recorder's requests and answers.
+usage_folder() {
+  CASE=$((${CASE:-0} + 1))
+  USAGE=$TMP/usage-$CASE
+  mkdir -p "$USAGE"
+}
+# The backend's recorder: answers each take, with $ANSWER if set.
+recorder() {
+  local f name snapshot
+  echo first >"$USAGE/recorder.id"
+  while :; do
+    for f in "$USAGE"/*.take; do
+      [ -e "$f" ] || continue
+      name=${f##*/}
+      name=${name%.take}
+      echo "take $name" >>"$LOG"
+      snapshot="{\"src/$name.ts\":[\"f\"]}"
+      # Renamed into place, as the real recorder does.
+      echo "${ANSWER:-$snapshot}" >"$USAGE/$name.tmp" && mv "$USAGE/$name.tmp" "$USAGE/$name.json"
+      mv "$f" "$f.done"
+    done
+    sleep 0.1
+  done
+}
+recording() { # units [VAR=value...]
+  local units=$1
+  shift
+  usage_folder
+  recorder &
+  recorder_pid=$!
+  sleep 0.3
+  runner "$units" E2E_RECORD=true E2E_USAGE_DIR="$USAGE" "$@"
+  kill "$recorder_pid" 2>/dev/null
+  wait "$recorder_pid" 2>/dev/null
+}
+warnings() { grep -c '^::warning::' "$TMP/runner.log"; }
+used() { jq -c "$2" "$TMP/out/$1" 2>/dev/null; }
+calls() { grep -oE '^take [a-z.]+|restart backend|exec -T ministack|^seed [a-z0-9]+|^dart test|^patrol test|^npx playwright' "$LOG" | paste -sd, -; }
+absent() { if [ ! -e "$2" ]; then ok "$1"; else bad "$1: $2 was written"; fi; }
+
+# Not recording: nothing is asked for, set or written.
+usage_folder
+runner "[$ALPHA]" E2E_USAGE_DIR="$USAGE"
+eq "normal run: no snapshot is asked for" "$(ls -A "$USAGE")" ""
+has "normal run: Patrol gets no coverage folder or reporter" "$LOG" "web-env coverage=unset reporter=unset"
+hasnt "normal run: nothing is preloaded" "$LOG" "usage/patrol.cjs"
+hasnt "normal run: the stack's compose files only" "$LOG" "compose.usage"
+eq "normal run: nothing recorded in the results" "$(cd "$TMP/out" && find . -name 'used-*' -o -name .raw -o -name .usage)" ""
+once_apps wm
+usage_folder
+runner "[$ALPHA]" E2E_USAGE_DIR="$USAGE"
+hasnt "normal run, served once: nothing is preloaded" "$LOG" "usage/patrol.cjs"
+normal_npx=$(grep '^npx' "$LOG" | sed -E 's/ (video|timeout|base)=.*//')
+has "normal run, served once: Patrol's usual reporters, no coverage folder" "$LOG" 'web-env coverage=unset reporter=["list","html"]'
+once_apps
+
+recording "[$ALPHA,$BETA,$GAMMA]" E2E_CACHES_JSON="$TMP/gamma.json"
+eq "recording: exit 0" "$RC" 0
+eq "recording: a leg that passed before runs too" "$(passed_now)" "journey.alpha suite.beta journey.gamma"
+eq "recording: no warning" "$(warnings)" 0
+has "recording: Patrol writes coverage into the leg's folder" "$LOG" \
+  "web-env coverage=$TMP/out/.raw/journey.alpha reporter=[\"html\",\"json\"]"
+has "recording: Patrol's time limit is doubled" "$TMP/runner.log" "limit 40 min"
+has "recording: Patrol's coverage hook is preloaded" "$LOG" "usage/patrol.cjs\""
+eq "recording: the first leg's snapshots, before the seeds and after the tests" "$(calls | cut -d, -f1-5)" \
+  "take journey.alpha.boot,seed alpha,dart test,patrol test,take journey.alpha.leg"
+has "recording: the boot snapshot follows the restart and the queue purge" <(calls) \
+  "restart backend,exec -T ministack,take suite.beta.boot,seed b1,seed b2,patrol test,take suite.beta.leg"
+eq "recording: the leg's snapshot is taken before after_cmd" \
+  "$(grep -oE '^take suite.beta.leg|seed_beta.dart --off' "$LOG" | paste -sd, -)" "take suite.beta.leg,seed_beta.dart --off"
+eq "recording: the backend's result" "$(used journey.alpha/used-backend.json .)" \
+  "{\"sha\":\"$SHA\",\"leg\":\"journey.alpha\",\"passed\":true,\"complete\":true,\"boot\":{\"src/journey.alpha.boot.ts\":[\"f\"]},\"used\":{\"src/journey.alpha.leg.ts\":[\"f\"]}}"
+eq "recording: the app's result" "$(used journey.alpha/used-app.json .)" \
+  "{\"sha\":\"$SHA\",\"leg\":\"journey.alpha\",\"passed\":true,\"complete\":true,\"missing\":[],\"tests\":{\"opens home\":{\"$WM/lib/home.dart\":[1]}}}"
+eq "recording: no raw coverage is left" "$(ls -A "$TMP/out/.raw")" ""
+
+recording "[$ALPHA]" PATROL_FAIL=alpha_test
+eq "recording, a red leg: exit 1" "$RC" 1
+eq "recording, a red leg: not recorded as passed" "$(passed_now)" ""
+eq "recording, a red leg: its results say so" \
+  "$(used journey.alpha/used-backend.json .passed),$(used journey.alpha/used-app.json .passed)" "false,false"
+
+usage_folder
+runner "[$ALPHA]" E2E_RECORD=true E2E_USAGE_DIR="$USAGE" E2E_USAGE_WAIT_SECONDS=1
+eq "a recorder that never answers: the leg still passes" "$RC:$(passed_now)" "0:journey.alpha"
+has "a recorder that never answers: a warning" "$TMP/runner.log" \
+  "::warning::journey.alpha: used-backend.json is missing: the backend recorder gave no boot snapshot"
+eq "a recorder that never answers: one warning" "$(warnings)" 1
+absent "a recorder that never answers: no backend file" "$TMP/out/journey.alpha/used-backend.json"
+eq "a recorder that never answers: the app is still recorded" "$(used journey.alpha/used-app.json '.tests | length')" 1
+
+ANSWER='{}'
+recording "[$ALPHA]"
+ANSWER=""
+eq "an empty snapshot: the leg still passes" "$RC" 0
+has "an empty snapshot: a warning" "$TMP/runner.log" "gave no boot snapshot"
+absent "an empty snapshot: no backend file" "$TMP/out/journey.alpha/used-backend.json"
+
+recording "[$ALPHA]" RESTARTS=1
+eq "a backend that restarted during the leg: the leg still passes" "$RC" 0
+has "a backend that restarted during the leg: a warning" "$TMP/runner.log" "the backend started again during the leg"
+absent "a backend that restarted during the leg: no backend file" "$TMP/out/journey.alpha/used-backend.json"
+
+recording "[$ALPHA]" NO_COVERAGE=1
+eq "no app coverage: the leg still passes" "$RC" 0
+has "no app coverage: a warning" "$TMP/runner.log" "::warning::journey.alpha: used-app.json is missing"
+absent "no app coverage: no app file" "$TMP/out/journey.alpha/used-app.json"
+eq "no app coverage: the backend is still recorded" "$(used journey.alpha/used-backend.json .passed)" true
+
+recording "[$ALPHA]" NO_RESULTS=1
+eq "no list of tests: the leg still passes" "$RC" 0
+has "no list of tests: a warning" "$TMP/runner.log" "::warning::journey.alpha: used-app.json is incomplete"
+eq "no list of tests: the app's result says it is not whole" \
+  "$(used journey.alpha/used-app.json '[.complete, (.missing | length), (.tests | keys)]')" '[false,1,["t1"]]'
+
+recording "[$ALPHA]" PATROL_MODE=profile
+has "recording with profile set: said" "$TMP/runner.log" "Recording builds the app in debug, not profile."
+has "recording with profile set: built in debug" "$LOG" "--debug --target patrol_test/journey/alpha_test.dart"
+runner "[$ALPHA]" PATROL_MODE=profile
+has "normal run with profile set: built in profile" "$LOG" "--profile --target patrol_test/journey/alpha_test.dart"
+# The workflow saves no pass mark for a recording; in a called run record is null.
+eq "recording: the workflow saves no pass mark" \
+  "$(grep -A5 'name: Name the pass record' "$HERE/../workflows/web_e2e_journey.yml" | grep -c 'if: always() && inputs.record != true$')" 1
+
+once_apps wm
+recording "[$ALPHA,$BETA2]"
+eq "recording, served once: exit 0" "$RC" 0
+eq "recording, served once: the same Playwright command" \
+  "$(grep '^npx' "$LOG" | sed -E 's/ (video|timeout|base)=.*//' | head -1)" "$(head -1 <<<"$normal_npx")"
+has "recording, served once: coverage folder and results.json per leg" "$LOG" \
+  "web-env coverage=$TMP/out/.raw/suite.beta reporter=[\"list\",\"html\",\"json\"]"
+eq "recording, served once: the hook is preloaded into each Playwright run" \
+  "$(grep -c '^preload .*usage/patrol.cjs"$' "$LOG")" 2
+eq "recording, served once: both legs recorded" \
+  "$(used journey.alpha/used-app.json '.tests | keys'),$(used suite.beta/used-backend.json '.used | keys')" \
+  '["opens home"],["src/suite.beta.leg.ts"]'
 once_apps
 
 echo

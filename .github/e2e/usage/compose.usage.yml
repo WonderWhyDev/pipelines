@@ -1,0 +1,10 @@
+# Only for a web journey run with recording on (web_e2e_journey.yml, input
+# record): loads backend.cjs into the backend's Node processes.
+# The results folder must be outside /app/backend, or vite sees its files change.
+services:
+  backend:
+    environment:
+      NODE_OPTIONS: --require /usage-bin/backend.cjs
+    volumes:
+      - ${E2E_USAGE_BIN:?set E2E_USAGE_BIN to the absolute path of .github/e2e/usage}:/usage-bin:ro
+      - ${E2E_USAGE_DIR:?set E2E_USAGE_DIR to the absolute path of the results folder}:/usage
