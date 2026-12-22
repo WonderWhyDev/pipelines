@@ -112,9 +112,25 @@ jobs:
           cd wonderWhy/flutter/apps/wondermove_web
           flutter build web --release
           rm -rf build/web/canvaskit
+          # Parts under 5 KB go inside main.dart.js, else they are hundreds of tiny
+          # requests. The files stay: main.dart.js still names them.
+          set -o pipefail
+          find build/web -maxdepth 1 -name 'main.dart.js_*.part.js' -size -5000c | sort -V \
+            | while read -r f; do cat "$f"; echo ';'; done > build/small_parts.js
+          cat build/small_parts.js build/web/main.dart.js > build/main.dart.js
+          mv build/main.dart.js build/web/main.dart.js
           HASH=$(md5sum build/web/main.dart.js | cut -c1-8)
           mv build/web/main.dart.js build/web/main.dart.${HASH}.js
+          # A split build has part files: give them the same hash
+          for f in build/web/main.dart.js_*.part.js; do
+            [ -e "$f" ] || continue
+            mv "$f" "build/web/main.dart.${HASH}.js_${f##*.js_}"
+          done
           find build/web -maxdepth 1 \( -name '*.html' -o -name '*.js' \) -exec sed -i "s/main\.dart\.js/main.dart.${HASH}.js/g" {} +
+          # Stop if main names a part file that is not in the build
+          for p in $(grep -o "main\.dart\.${HASH}\.js_[0-9]*\.part\.js" build/web/main.dart.${HASH}.js); do
+            [ -f "build/web/$p" ] || { echo "::error::main.dart.${HASH}.js needs $p, which is not in build/web"; exit 1; }
+          done
           mv build/web ../../../webDeploy/flutterWeb
 
       - name: Build wondermake flutter web
@@ -124,7 +140,16 @@ jobs:
           rm -rf build/web/canvaskit
           HASH=$(md5sum build/web/main.dart.js | cut -c1-8)
           mv build/web/main.dart.js build/web/main.dart.${HASH}.js
+          # A split build has part files: give them the same hash
+          for f in build/web/main.dart.js_*.part.js; do
+            [ -e "$f" ] || continue
+            mv "$f" "build/web/main.dart.${HASH}.js_${f##*.js_}"
+          done
           find build/web -maxdepth 1 \( -name '*.html' -o -name '*.js' \) -exec sed -i "s/main\.dart\.js/main.dart.${HASH}.js/g" {} +
+          # Stop if main names a part file that is not in the build
+          for p in $(grep -o "main\.dart\.${HASH}\.js_[0-9]*\.part\.js" build/web/main.dart.${HASH}.js); do
+            [ -f "build/web/$p" ] || { echo "::error::main.dart.${HASH}.js needs $p, which is not in build/web"; exit 1; }
+          done
           mv build/web ../../../webDeploy/flutterMakeWeb
 
       - name: Brotli compress
@@ -132,8 +157,12 @@ jobs:
           sudo apt-get -y install brotli
           cd wonderWhy/webDeploy
           find ./ -type f \
-            ! -iregex '.*\.\(png\|jpg\|jpeg\|webp\|gif\|woff\|woff2\|ico\|br\)$' \
-            | xargs -P $(nproc) -I{} brotli -q 9 -k {}
+            ! -iregex '.*\.\(png\|jpg\|jpeg\|webp\|gif\|woff\|woff2\|ico\|br\|gz\)$' \
+            | xargs -P $(nproc) -I{} brotli -q 11 -k {}
+          # .gz for browsers and proxies without brotli
+          find ./ -type f \
+            ! -iregex '.*\.\(png\|jpg\|jpeg\|webp\|gif\|woff\|woff2\|ico\|br\|gz\)$' \
+            | xargs -P $(nproc) -I{} gzip -9 -n -k {}
 
       - run: |
           cd wonderWhy
@@ -150,9 +179,9 @@ jobs:
           sshKey: ${{ secrets.SSH_PRIVATE_KEY_FOR_EC2 }}
           fileToCopy: ./wonderWhy/webDeploy.zip
           destination: ~/webDeploy.zip
-          unzipDestination: ~/
+          unzipDestination: ~/web_unzip
           runScript: |
-            cd webDeploy
+            cd ~/web_unzip/webDeploy || exit 1
             # The React app (wonderWhy web/) and the FlutterFlow app are
             # deleted; this clears their old builds. nginx sends their old
             # paths to the Flutter app.
@@ -162,12 +191,15 @@ jobs:
             mkdir ~/nginx/flutterWeb
             mkdir ~/nginx/flutterMakeWeb
             mkdir -p ~/nginx/wondermoveSite
-            cp -r flutterWeb/* ~/nginx/flutterWeb/
-            cp -r flutterMakeWeb/* ~/nginx/flutterMakeWeb/
+            cp -r flutterWeb/* ~/nginx/flutterWeb/ || exit 1
+            cp -r flutterMakeWeb/* ~/nginx/flutterMakeWeb/ || exit 1
             cp -r vijayBulkTransport/* ~/nginx/vijayBulkTransport/
             # wondermove.in: the public site and its .well-known files
             # (assetlinks.json, AASA) for app links and passkeys.
             cp -rT wondermoveSite ~/nginx/wondermoveSite
+            # Empty the unpack folder: kept builds make the cp list too long
+            cd ~
+            rm -rf ~/web_unzip
             echo "completed copying files"
             echo '{
                "authDomain": "https://auth._HOST_",
