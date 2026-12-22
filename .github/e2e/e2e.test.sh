@@ -190,8 +190,8 @@ eq "gate report kept with the unit" "$(cat "$TMP/out/journey.alpha/hdfc-mock-gat
 eq "one Patrol run per unit" "$(grep -c '^patrol test' "$LOG")" 2
 has "Patrol gets the unit's targets" "$LOG" "--target patrol_test/suites/b1_test.dart,patrol_test/suites/b2_test.dart"
 has "Patrol gets the build mode" "$LOG" "--debug --target patrol_test/journey/alpha_test.dart --web-port 3005 --dart-define=ENV=local --dart-define=E2E=true --dart-define=ND_RUN="
-eq "Patrol gets all ten run ids, fixed when the unit starts" \
-  "$(grep -m1 'alpha_test' "$LOG" | grep -oE -- '--dart-define=[A-Z0-9]+_RUN=[0-9]{10} ' | wc -l | tr -d ' ')" 10
+eq "Patrol gets all eleven run ids, fixed when the unit starts" \
+  "$(grep -m1 'alpha_test' "$LOG" | grep -oE -- '--dart-define=[A-Z0-9]+_RUN=[0-9]{10} ' | wc -l | tr -d ' ')" 11
 ids=$(grep -m1 'alpha_test' "$LOG" | grep -oE -- '--dart-define=E2E_RUN=[0-9]+' | cut -d= -f3)
 has "the seeds see the same run id" "$LOG" "seed alpha E2E_RUN=$ids"
 has "a default Patrol limit: twice the minutes plus 10, at least 20" "$TMP/runner.log" "limit 20 min"

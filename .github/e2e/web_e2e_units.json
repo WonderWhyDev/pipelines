@@ -12,7 +12,7 @@
   "journey.wondermake": {"minutes": 9.9},
   "suite.bank_reconcile": {"minutes": 3.8},
   "suite.billing": {"minutes": 3.5},
-  "suite.books": {"minutes": 5.6},
+  "suite.books": {"minutes": 5.6, "alone": true},
   "suite.employee": {"minutes": 6.2},
   "suite.fuel": {"minutes": 4.3},
   "suite.maintenance_stock": {"minutes": 5.3},

@@ -19,6 +19,11 @@
 #   Maintenance Dashboard's tenant-wide tiles at 0 (vehicle_attendance leaves
 #   an Own truck in a workshop), so each goes first in its runner and sees a
 #   fresh tenant, as on a stack of its own.
+# - suite.books has a runner of its own ("alone"): it makes a direct invoice,
+#   and the backend then refuses the GST payable of a company invoice with the
+#   same id, as both kinds share one unique key (gstPayables.companyInvoiceId).
+#   That broke suite.reject_delete. Sales bills have replaced direct invoices:
+#   take "alone" out when the old direct invoice code goes.
 # - On a mock stack the backend restarts between legs: it keeps some OCR data
 #   in memory for up to an hour.
 # - driver_onboarding switches a tenant setting off again after its tests (its
