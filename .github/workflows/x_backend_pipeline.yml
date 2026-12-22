@@ -339,8 +339,8 @@ jobs:
       fail-fast: false
       matrix:
         # One leg per entry in .github/legs/backend_functional.json that
-        # functional_plan picked. Each leg runs on its own runner with its own
-        # compose stack and DB, so destructive resets never collide.
+        # functional_plan picked. Each leg has its own runner, compose stack and
+        # DB; its files share them and run one after another, in the order listed.
         include: ${{ fromJSON(needs.functional_plan.outputs.legs) }}
     name: Functional Tests (${{ matrix.name }})
     env:
@@ -437,11 +437,6 @@ jobs:
             docker compose -p $PROJECT logs --tail=200 --no-color "$svc" 2>&1 || true
             echo "::endgroup::"
           done
-
-      - name: Tear down
-        if: always()
-        working-directory: wonderWhy
-        run: docker compose -p $PROJECT down -v
 
   # Tests are done at this point. The web E2E and the prod deploy are not here:
   # 0_deploy.yml runs them once for the commit.

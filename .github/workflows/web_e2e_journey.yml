@@ -6,7 +6,7 @@
 # Legs that need OCR, HDFC, S3 or mail get the compose.mock.yml overlay: one
 # mock-server container fakes the providers (functional-test/mock_server).
 #
-# Runners, not one runner per leg: the plan packs the legs into about 9 runners
+# Runners, not one runner per leg: the plan packs the legs into about 11 runners
 # (.github/actions/e2e_pack; the minutes per leg are in
 # .github/e2e/web_e2e_units.json). A runner brings up one stack and runs its
 # legs one after another (.github/e2e/run_units.sh): per leg its seeds, its
@@ -157,7 +157,7 @@ jobs:
         id: cfg
         env:
           MODE: ${{ inputs.patrol_mode || vars.E2E_PATROL_MODE || 'debug' }}
-          FILES: ${{ hashFiles('.github/workflows/web_e2e_journey.yml', '.github/legs/web_journeys.json', '.github/e2e/run_units.sh', '.github/e2e/passed_units.sh', '.github/e2e/replaced.sh') }}
+          FILES: ${{ hashFiles('.github/workflows/web_e2e_journey.yml', '.github/legs/web_journeys.json', '.github/e2e/run_units.sh', '.github/e2e/passed_units.sh', '.github/e2e/replaced.sh', '.github/e2e/hold/npx') }}
         run: |
           sha=$(git -C wonderWhy rev-parse HEAD)
           cfg=$(printf '%s %s' "$FILES" "$MODE" | sha256sum | cut -c1-16)
@@ -353,7 +353,9 @@ jobs:
 
       # The legs, one after another; see .github/e2e/run_units.sh. It fixes each
       # leg's run ids (ND_RUN ... E2E_RUN: the time the leg starts) for its seeds
-      # and its Patrol test, which name their rows after them. Build mode:
+      # and its Patrol test, which name their rows after them. Patrol compiles
+      # each app once for all its legs here; the repo variable E2E_COMPILE_ONCE
+      # = false gives every leg its own Patrol run and compile again. Build mode:
       # input patrol_mode, else the repo variable E2E_PATROL_MODE, else debug.
       # profile builds once with dart2js and leaves no compiler in memory (the
       # no_driver leg's test phase went from 8.05 GB to 3.57 GB, 21 Nov 2026);
@@ -369,6 +371,7 @@ jobs:
           PATROL_MODE: ${{ needs.plan.outputs.mode }}
           RUN_ID: ${{ github.run_id }}
           DEPLOY_APPS: ${{ inputs.deploy_apps }}
+          E2E_COMPILE_ONCE: ${{ vars.E2E_COMPILE_ONCE }}
           GH_TOKEN: ${{ github.token }}
           LANG: en_US.UTF-8
           LANGUAGE: en_US:en
@@ -412,6 +415,7 @@ jobs:
           name: e2e-runner-${{ matrix.bin }}-reports-${{ github.run_attempt }}
           path: |
             e2e-out/summary.md
+            e2e-out/serve-*.log
             e2e-out/*/playwright-report
             e2e-out/*/*.log
             e2e-out/*/*.html
@@ -435,6 +439,8 @@ jobs:
           if [ "$MOCK" = "true" ]; then SERVICES="$SERVICES mock-server"; fi
           docker compose $COMPOSE_FILES -p $PROJECT logs --tail 300 $SERVICES || true
 
+      # Only on our own box: a GitHub runner is thrown away after the job, so
+      # taking the stack down there only costs time.
       - name: Tear down
-        if: always()
+        if: always() && matrix.box
         run: docker compose $COMPOSE_FILES -p $PROJECT down -v

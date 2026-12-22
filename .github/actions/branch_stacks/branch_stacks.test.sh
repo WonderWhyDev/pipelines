@@ -160,10 +160,10 @@ expect "helper of two journeys" "web[lint:wondermove_web] e2e[journey:lease jour
 expect "wondermake: its patrol_test is its target" "web[lint:wondermake_web] e2e[journey:wondermake]" "$K/stock_test.dart"
 expect "android E2E helper" "mobile[e2e:driver_check lint]" "$M/helpers/m.dart"
 expect "same file name in another app does not cross" "web[lint:wondermove_web] e2e[journey:trading]" "$W/helpers/same_name.dart"
-expect "backend functional test" "backend[functional:tyre_lifecycle]" functional-test/test/api/tyre_lifecycle_test.dart
+expect "backend functional test" "backend[functional:boundary_and_others]" functional-test/test/api/tyre_lifecycle_test.dart
 expect "the driver_advance gate" "e2e[journey:driver_advance]" functional-test/test/mock/hdfc_test.dart
 expect "shared lib: every leg that names it, no unit tests" \
-  "backend[functional:tyre_lifecycle] e2e[journey:lease suite:toll_gst] mobile[suite:mob_leg]" functional-test/lib/src/api.dart
+  "backend[functional:boundary_and_others] e2e[journey:lease suite:toll_gst] mobile[suite:mob_leg]" functional-test/lib/src/api.dart
 expect "Dart file nothing names: nothing" "" functional-test/tool/old_unused.dart functional-test/bin/seed.dart
 expect "test no leg runs: nothing" "" functional-test/test/api/not_wired_test.dart
 expect "demo test (not in CI): lint only" "web[lint:wondermove_web]" "$W/demo/demo_helpers.dart"

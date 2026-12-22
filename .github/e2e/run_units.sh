@@ -11,19 +11,36 @@
 #      every unit but the first. The backend keeps some OCR data in memory for
 #      up to an hour (known receivers), so each unit gets a fresh process, as
 #      when every leg had its own stack.
-#   3. Fix its run ids (ND_RUN ... E2E_RUN) to the time it starts, as when
+#   3. Empty the backend's margin queue (SQS in MiniStack) before every unit
+#      but the first. The backend takes about one message per 10 s from it,
+#      and some seeds wait for theirs: the trip_reports seed waits for a
+#      mileage recalc, and behind what the operations leg left that took 3
+#      minutes, near its limit. The unit before is done with its messages.
+#      A failure here only warns.
+#   4. Fix its run ids (ND_RUN ... E2E_RUN) to the time it starts, as when
 #      every leg had its own runner: some seeds date their rows from them.
-#   4. Run its seeds, each until it prints its marker. Each seed first deletes
+#   5. Run its seeds, each until it prints its marker. Each seed first deletes
 #      what its own leg made before, so the legs share the database without a
 #      wipe and without test changes.
-#   5. Run its gate (a functional-test folder of Dart tests), if it has one.
-#   6. Run its Patrol tests: one Patrol run, one compile, within a time limit
-#      of twice its usual minutes plus 10 (at least 20), so a hung leg does not
-#      take the rest of the runner with it.
-#   7. Run its after_cmd, pass or fail; with an after_marker, until it prints
+#   6. Run its gate (a functional-test folder of Dart tests), if it has one.
+#   7. Run its Patrol tests within a time limit of twice its usual minutes
+#      plus 10 (at least 20), so a hung leg does not take the rest of the
+#      runner with it. See "One compile per app" below.
+#   8. Run its after_cmd, pass or fail; with an after_marker, until it prints
 #      it, like a seed. driver_onboarding switches its tenant setting off
 #      there; while it is on, the next legs' seeds cannot add drivers.
 # A red unit does not stop the next one.
+#
+# One compile per app: Patrol compiles an app once, with the tests of all its
+# legs in this runner, and serves it while the legs run. hold/npx keeps
+# Patrol's own Playwright run waiting, and each leg runs that Playwright spec
+# itself, filtered to its own test files: about 2 minutes of compile less per
+# leg after the first. The run ids compiled in are the first leg's, so each
+# leg hands its own to its pages through localStorage (e2e_run.<NAME>), which
+# the tests read (patrol_test/helpers/run_ids.dart in wonderWhy). A leg gets a
+# Patrol run and a compile of its own, as before, when E2E_COMPILE_ONCE is
+# false, when it sets extra_args (Patrol flags), or when its app's tests do
+# not read those ids yet.
 #
 # In a Deploy run (DEPLOY_APPS set), a newer Deploy run of the same apps
 # replaces this one (replaced.sh). It is asked before the first unit and then
@@ -39,6 +56,7 @@
 #   PATROL_MODE                  debug or profile
 #   COMPOSE_FILES PROJECT WEB_PORT   the docker stack
 #   TZ                           the browser's timezone unless a unit sets one
+#   E2E_COMPILE_ONCE             false: a Patrol run and a compile per leg
 #
 # Writes $OUT/passed.txt (the units that passed now, one per line) and
 # $OUT/summary.md. Exits 1 when a unit failed or the run was replaced.
@@ -51,6 +69,13 @@ DEPLOY_APPS=${DEPLOY_APPS:-}
 WATCH_SECONDS=${E2E_WATCH_SECONDS:-60}
 SEED_WAIT_TRIES=${E2E_SEED_WAIT_TRIES:-120} # 2 s each, as before
 BROWSER_TZ=${TZ:-Asia/Kolkata}
+COMPILE_ONCE=${E2E_COMPILE_ONCE:-true}
+SERVE_WAIT=${E2E_SERVE_WAIT_SECONDS:-1200} # compile and serve one app
+# --lang=en-US: headless chromium otherwise gives Flutter a malformed
+# navigator.languages and the engine throws before any test runs.
+BROWSER_ARGS='["--no-sandbox","--enable-unsafe-swiftshader","--lang=en-US","--accept-lang=en-US"]'
+RUN_VARS="ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN RS_RUN E2E_RUN"
+REAL_NPX=$(command -v npx || true)
 
 ROOT=$PWD
 mkdir -p "$OUT"
@@ -58,6 +83,7 @@ mkdir -p "$OUT"
 STOP=$OUT/.replaced
 PGID_FILE=$OUT/.pgid
 ROWS=$OUT/.rows
+SERVE_DIR=$OUT/.serve
 rm -f "$STOP"
 : >"$PGID_FILE"
 : >"$ROWS"
@@ -69,18 +95,18 @@ export DB_HOST=localhost
 export PATROL_ANALYTICS_ENABLED=false
 
 # One value for every run id of a unit, taken when it starts. Its seeds read it
-# from the environment and its Patrol test from the dart-defines; each leg reads
-# only its own: ND_RUN No Driver, MK_RUN WonderMake, TR_RUN trading, TB_RUN
-# transporter and fuel bills, TP_RUN transporter portal, LV_RUN lease, DO_RUN
-# driver onboarding, CT_RUN, MH_RUN and RS_RUN container trips, monthly hire
-# and its Reach Stacker journey,
+# from the environment and its Patrol test from the dart-defines, or from
+# localStorage on an app served once; each leg reads only its own: ND_RUN No
+# Driver, MK_RUN WonderMake, TR_RUN trading, TB_RUN transporter and fuel bills,
+# TP_RUN transporter portal, LV_RUN lease, DO_RUN driver onboarding, CT_RUN,
+# MH_RUN and RS_RUN container trips, monthly hire and its Reach Stacker journey,
 # E2E_RUN the suites.
 DEFINES=()
 fix_run_ids() {
   local now v
   now=$(date +%s)
   DEFINES=()
-  for v in ND_RUN MK_RUN TR_RUN TB_RUN TP_RUN LV_RUN DO_RUN CT_RUN MH_RUN RS_RUN E2E_RUN; do
+  for v in $RUN_VARS; do
     export "$v=$now"
     DEFINES+=("--dart-define=$v=$now")
   done
@@ -119,6 +145,13 @@ in_group() {
   return "$rc"
 }
 
+# Stop a process and all it started, children first.
+kill_tree() { # pid
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$child"; done
+  kill "$1" 2>/dev/null
+}
+
 # A seed commits its work, prints its marker, then hangs (the Dart VM does not
 # exit). Wait for the marker, then stop it. The marker is the seed's verdict.
 seed() { # cmd marker log
@@ -133,8 +166,8 @@ seed() { # cmd marker log
     sleep 2
   done
   cat "$log"
-  kill "$pid" 2>/dev/null
-  pkill -f 'tool/seed_' 2>/dev/null || true
+  # Only this seed: other E2E runs on the same machine have seeds of their own.
+  kill_tree "$pid"
   grep -qF -- "$marker" "$log"
 }
 
@@ -142,6 +175,18 @@ restart_backend() {
   # shellcheck disable=SC2086 # COMPOSE_FILES is a list of -f flags
   timeout 300 docker compose $COMPOSE_FILES -p "$PROJECT" restart backend mock-server &&
     (cd "$ROOT/functional-test" && ./bin/wait-for-backend.sh)
+}
+
+# MiniStack has python and boto3 inside; it takes any keys. A purge also drops
+# the messages the backend holds (in flight), and keeps what is sent after it.
+purge_margin_queue() {
+  # shellcheck disable=SC2086 # COMPOSE_FILES is a list of -f flags
+  timeout 60 docker compose $COMPOSE_FILES -p "$PROJECT" exec -T ministack python -c '
+import boto3
+q = boto3.client("sqs", endpoint_url="http://localhost:4566", region_name="us-east-1",
+                 aws_access_key_id="test", aws_secret_access_key="test")
+q.purge_queue(QueueUrl=q.get_queue_url(QueueName="margin")["QueueUrl"])
+'
 }
 
 gate_run() { # id gate
@@ -176,17 +221,20 @@ prepare_app() { # app_dir base_href
   READY="$READY$dir "
 }
 
+# Best effort: a killed run must not leave its web server on the port.
+free_port() {
+  if command -v fuser >/dev/null 2>&1; then fuser -k -n tcp 3005 >/dev/null 2>&1 || true; fi
+}
+
+# A leg's own Patrol run: one compile, then its tests.
 # --web-results-dir and --web-report-dir must be absolute: Patrol hands them to
 # Playwright, which resolves a relative path against its own config dir.
-# --lang=en-US: headless chromium otherwise gives Flutter a malformed
-# navigator.languages and the engine throws before any test runs.
 patrol_run() { # id app_dir targets video web_timeout timezone extra_args limit_minutes
   local id=$1 dir=$2 targets=$3 video=$4 timeout_ms=$5 tz=$6 extra=$7 limit=$8
   local -a extra_args=()
   # shellcheck disable=SC2206 # extra_args is a flat list of flags from the legs file
   [ -z "$extra" ] || extra_args=($extra)
-  # Best effort: a killed run must not leave its web server on the port.
-  if command -v fuser >/dev/null 2>&1; then fuser -k -n tcp 3005 >/dev/null 2>&1 || true; fi
+  free_port
   (cd "$ROOT/$dir" && in_group timeout --kill-after=60 "${limit}m" patrol test -d chrome \
     "--$PATROL_MODE" \
     --target "$targets" \
@@ -200,8 +248,162 @@ patrol_run() { # id app_dir targets video web_timeout timezone extra_args limit_
     --web-timeout "$timeout_ms" \
     --web-timezone "${tz:-$BROWSER_TZ}" \
     ${extra_args[@]+"${extra_args[@]}"} \
-    --web-browser-args '["--no-sandbox","--enable-unsafe-swiftshader","--lang=en-US","--accept-lang=en-US"]' \
+    --web-browser-args "$BROWSER_ARGS" \
     --verbose)
+}
+
+# --- One compile per app (see the header) ---
+
+SERVE_PID="" # the Patrol run that serves an app
+SERVE_APP="" # its app dir
+SERVE_URL="" # where it is served
+RUNNER_DIR="" # patrol's web_runner folder: Playwright's config and spec
+SERVE_FAILED=" " # apps that could not be served; their legs fail at once
+
+# Does unit $1 run on its app served once? Only when its app's tests read the
+# run ids each leg hands in (helpers/run_ids.dart in wonderWhy).
+served_once() {
+  [ "$COMPILE_ONCE" != false ] && [ -n "$REAL_NPX" ] || return 1
+  [ -z "$(field "$1" extra_args)" ] || return 1
+  grep -rqsF -- "getItem('e2e_run." "$ROOT/$(field "$1" app_dir)/patrol_test"
+}
+
+# The targets of every unit here that runs on app $1 once and has not passed
+# before, comma-separated, each once.
+served_targets() { # app_dir
+  jq -r --arg dir "$1" --arg skip "$passed_before" '
+    ($skip | split(" ") | map(select(. != ""))) as $skip
+    | [.[] | select(.app_dir == $dir and (.extra_args // "") == "" and ((.id | IN($skip[])) | not))
+       | .targets | split(",")[] | select(. != "")]
+    | unique | join(",")' <<<"$UNITS"
+}
+
+serving() { curl -fsS -o /dev/null --max-time 10 "$SERVE_URL/" 2>/dev/null; }
+
+stop_server() {
+  [ -n "$SERVE_PID" ] || return 0
+  # hold/npx returns, and Patrol stops its web server and exits.
+  touch "$SERVE_DIR/stop"
+  local i
+  for ((i = 0; i < 30; i++)); do
+    kill -0 "$SERVE_PID" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$SERVE_PID" 2>/dev/null; then
+    kill -TERM -- "-$SERVE_PID" 2>/dev/null || kill -TERM "$SERVE_PID" 2>/dev/null
+    sleep 2
+    kill -KILL -- "-$SERVE_PID" 2>/dev/null || kill -KILL "$SERVE_PID" 2>/dev/null
+  fi
+  wait "$SERVE_PID" 2>/dev/null
+  SERVE_PID="" SERVE_APP="" SERVE_URL=""
+}
+
+# Patrol compiles app $1 with the targets of all its legs here and serves it on
+# port 3005, in its own process group; hold/npx tells where once it serves.
+start_server() { # app_dir
+  local dir=$1 targets log waited=0
+  local -a group=()
+  stop_server
+  targets=$(served_targets "$dir")
+  log=$OUT/serve-${dir##*/}.log
+  rm -rf "$SERVE_DIR"
+  mkdir -p "$SERVE_DIR"
+  free_port
+  if command -v setsid >/dev/null 2>&1; then group=(setsid); fi
+  echo "::group::${dir##*/}: compile once and serve for $targets"
+  (cd "$ROOT/$dir" &&
+    exec env "PATH=$E2E_DIR/hold:$PATH" "E2E_SERVE_DIR=$SERVE_DIR" "REAL_NPX=$REAL_NPX" \
+      ${group[@]+"${group[@]}"} patrol test -d chrome "--$PATROL_MODE" \
+      --target "$targets" \
+      --web-port 3005 \
+      --dart-define=ENV=local --dart-define=E2E=true \
+      ${DEFINES[@]+"${DEFINES[@]}"} \
+      --web-headless true --web-server-timeout 600 \
+      --verbose) >"$log" 2>&1 &
+  SERVE_PID=$!
+  SERVE_APP=$dir
+  while [ ! -e "$SERVE_DIR/ready" ] && kill -0 "$SERVE_PID" 2>/dev/null &&
+    [ "$waited" -lt "$SERVE_WAIT" ] && ! replaced; do
+    sleep 2
+    waited=$((waited + 2))
+  done
+  if [ ! -e "$SERVE_DIR/ready" ]; then
+    echo "::error::${dir##*/}: Patrol did not serve the app within ${waited}s; the end of its log:"
+    tail -n 60 "$log"
+    echo "::endgroup::"
+    stop_server
+    return 1
+  fi
+  SERVE_URL=$(sed -n 's/^BASE_URL=//p' "$SERVE_DIR/ready")
+  RUNNER_DIR=$(sed -n 's/^RUNNER_DIR=//p' "$SERVE_DIR/ready")
+  echo "served at $SERVE_URL after ${waited}s (log: ${log##*/})"
+  echo "::endgroup::"
+}
+
+# Serve app $1, unless it is served and answers. An app that cannot be served
+# is not tried again in this runner: a compile error stays one.
+ensure_server() { # app_dir
+  local dir=$1
+  case "$SERVE_FAILED" in *" $dir "*) return 1 ;; esac
+  if [ "$SERVE_APP" = "$dir" ]; then
+    serving && return 0
+    echo "::warning::${dir##*/}: the served app stopped answering; serving it again"
+  fi
+  start_server "$dir" && return 0
+  SERVE_FAILED="$SERVE_FAILED$dir "
+  return 1
+}
+
+# Playwright --grep for a leg's targets. Patrol names each test file's group
+# after its path below patrol_test, dots for slashes ("suites.fuel_ocr_test"),
+# and the group starts each test's title. A folder target takes every test
+# file below it.
+leg_grep() { # targets
+  local t g out="" sep=""
+  local IFS=,
+  for t in $1; do
+    t=${t#patrol_test}
+    t=${t#/}
+    t=${t%/}
+    case "$t" in
+      *.dart) g=$(printf '%s' "${t%.dart}" | tr '/' '.' | sed 's/[^A-Za-z0-9_.]/_/g; s/\./\\./g') ;;
+      "") g='[A-Za-z0-9_.]+_test' ;;
+      *) g="$(printf '%s' "$t" | tr '/' '.' | sed 's/[^A-Za-z0-9_.]/_/g; s/\./\\./g')\\.[A-Za-z0-9_.]+_test" ;;
+    esac
+    out="$out$sep$g"
+    sep="|"
+  done
+  printf '(^| )(%s) ' "$out"
+}
+
+# The leg's run ids for every page Playwright opens (Playwright storageState).
+run_ids_state() { # file
+  local v sep="" items=""
+  for v in $RUN_VARS; do
+    items="$items$sep{\"name\":\"e2e_run.$v\",\"value\":\"${!v}\"}"
+    sep=","
+  done
+  printf '{"cookies":[],"origins":[{"origin":"%s","localStorage":[%s]}]}\n' "$SERVE_URL" "$items" >"$1"
+}
+
+# A leg's tests on the served app: Patrol's own Playwright spec, with the
+# settings `patrol test` would hand it for this leg.
+playwright_run() { # id unit limit_minutes
+  local id=$1 u=$2 limit=$3 tz
+  tz=$(field "$u" timezone)
+  run_ids_state "$OUT/$id/run-ids.json"
+  (cd "$RUNNER_DIR" && in_group timeout --kill-after=60 "${limit}m" env \
+    BASE_URL="$SERVE_URL" \
+    PATROL_WEB_HEADLESS=true \
+    PATROL_WEB_VIDEO="$(field "$u" video)" \
+    PATROL_WEB_TIMEOUT="$(field "$u" web_timeout)" \
+    PATROL_WEB_TIMEZONE="${tz:-$BROWSER_TZ}" \
+    PATROL_WEB_BROWSER_ARGS="$BROWSER_ARGS" \
+    PATROL_WEB_STORAGE_STATE="$OUT/$id/run-ids.json" \
+    PATROL_WEB_REPORTER='["list","html"]' \
+    PATROL_TEST_RESULTS_DIR="$OUT/$id/test-results" \
+    PATROL_TEST_REPORT_DIR="$OUT/$id/playwright-report" \
+    "$REAL_NPX" playwright test tests/test.spec.ts --grep "$(leg_grep "$(field "$u" targets)")")
 }
 
 field() { jq -r --arg k "$2" '.[$k] // ""' <<<"$1"; }
@@ -209,22 +411,33 @@ field() { jq -r --arg k "$2" '.[$k] // ""' <<<"$1"; }
 passed_before=" $(bash "$E2E_DIR/passed_units.sh" "$SHA" "$CFG" || true) "
 
 watch_pid=""
+cleanup() {
+  stop_server
+  if [ -n "$watch_pid" ]; then kill "$watch_pid" 2>/dev/null; fi
+}
+trap cleanup EXIT
 check_replaced || true
 if [ -n "$DEPLOY_APPS" ] && ! replaced; then
   (
     while sleep "$WATCH_SECONDS"; do
       if check_replaced; then
         echo "::warning::A newer Deploy run replaced this one: $(cat "$STOP"). Stopping this runner."
-        pg=$(cat "$PGID_FILE" 2>/dev/null)
-        if [ -n "$pg" ]; then
-          kill -TERM -- "-$pg" 2>/dev/null || kill -TERM "$pg" 2>/dev/null
-        fi
+        # A Patrol run or gate may be just about to start, past the runner's
+        # own check, so keep looking until the runner ends.
+        stopped=""
+        while kill -0 $$ 2>/dev/null; do # $$ is the runner, also in this subshell
+          pg=$(cat "$PGID_FILE" 2>/dev/null)
+          if [ -n "$pg" ] && [ "$pg" != "$stopped" ]; then
+            kill -TERM -- "-$pg" 2>/dev/null || kill -TERM "$pg" 2>/dev/null
+            stopped=$pg
+          fi
+          sleep 1
+        done
         exit 0
       fi
     done
   ) &
   watch_pid=$!
-  trap 'kill "$watch_pid" 2>/dev/null' EXIT
 fi
 
 count=$(jq 'length' <<<"$UNITS")
@@ -250,9 +463,15 @@ for ((i = 0; i < count; i++)); do
   reason=""
   fix_run_ids
 
-  if [ "$(field "$u" mock)" = true ] && [ "$ran" -gt 0 ]; then
-    echo "::group::$id: restart backend and mock-server"
-    restart_backend || { result=failed reason="backend restart"; }
+  if [ "$ran" -gt 0 ]; then
+    if [ "$(field "$u" mock)" = true ]; then
+      echo "::group::$id: restart backend and mock-server"
+      restart_backend || { result=failed reason="backend restart"; }
+      echo "::endgroup::"
+    fi
+    echo "::group::$id: empty the margin queue"
+    purge_margin_queue ||
+      echo "::warning::$id: could not empty the margin queue; its seeds may wait behind the last leg's messages"
     echo "::endgroup::"
   fi
   ran=$((ran + 1))
@@ -287,11 +506,23 @@ for ((i = 0; i < count; i++)); do
 
   if [ "$result" = passed ] && ! replaced; then
     limit=$(patrol_limit "$(field "$u" minutes)")
-    echo "::group::$id: Patrol tests ($(field "$u" targets)), limit $limit min"
-    patrol_run "$id" "$(field "$u" app_dir)" "$(field "$u" targets)" "$(field "$u" video)" \
-      "$(field "$u" web_timeout)" "$(field "$u" timezone)" "$(field "$u" extra_args)" "$limit"
-    rc=$?
-    echo "::endgroup::"
+    rc=0
+    if ! served_once "$u"; then
+      stop_server # its own Patrol run needs port 3005
+      echo "::group::$id: Patrol tests ($(field "$u" targets)), limit $limit min"
+      patrol_run "$id" "$(field "$u" app_dir)" "$(field "$u" targets)" "$(field "$u" video)" \
+        "$(field "$u" web_timeout)" "$(field "$u" timezone)" "$(field "$u" extra_args)" "$limit"
+      rc=$?
+      echo "::endgroup::"
+    elif ! ensure_server "$(field "$u" app_dir)"; then
+      app=$(field "$u" app_dir)
+      result=failed reason="its app was not served (see serve-${app##*/}.log)"
+    elif ! replaced; then # it may have been replaced while the app compiled
+      echo "::group::$id: Patrol tests ($(field "$u" targets)) on the served app, limit $limit min"
+      playwright_run "$id" "$u" "$limit"
+      rc=$?
+      echo "::endgroup::"
+    fi
     if [ "$rc" -eq 124 ]; then
       result=failed reason="Patrol tests did not end within $limit min"
     elif [ "$rc" -ne 0 ]; then
@@ -328,6 +559,7 @@ for ((i = 0; i < count; i++)); do
   fi
 done
 
+stop_server
 if [ -n "$watch_pid" ]; then
   kill "$watch_pid" 2>/dev/null
   wait "$watch_pid" 2>/dev/null

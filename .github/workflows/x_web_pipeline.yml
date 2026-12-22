@@ -240,12 +240,12 @@ jobs:
   # each) that each emit a partial lcov. coverage_wondermove merges those
   # partials and runs the single global coverage gate.
   #
-  # Test files are split evenly by path (shard N takes every 7th file), so new
-  # tests spread over all shards. flutter test compiles one test file at a
-  # time and writes the whole app for each (~2 s per file here), so a shard's
-  # time follows its file count. scripts/test_shard.sh (wonderWhy) also bundles
-  # the shard into one test file per core, so flutter compiles 4 times instead
-  # of ~200. Commits from before that script fall back to the plain even split.
+  # scripts/test_bundles.py (wonderWhy) deals the test files out by weight (number
+  # of widget tests), no longer by position; commits from before keep the old
+  # split. flutter test compiles one test file at a time and writes the whole app
+  # for each (~2 s per file here), so scripts/test_shard.sh also bundles the
+  # shard into one test file per core: flutter compiles 4 times instead of ~200.
+  # Commits from before that script fall back to the plain even split.
   # To change the shard count, edit the list; the total follows it.
   unit_test_wondermove:
     needs: find_latest_version
@@ -285,6 +285,8 @@ jobs:
           # pipefail: a flutter test failure the reporter misses still fails.
           set -o pipefail
           cd flutter/apps/wondermove_web
+          # Tests that the split puts every test file in exactly one shard.
+          if [ "$SHARD" = 1 ] && [ -d scripts/tests ]; then python3 -m unittest discover -s scripts/tests; fi
           if [ -x scripts/test_shard.sh ]; then
             scripts/test_shard.sh "$SHARD" "$SHARDS"
           else

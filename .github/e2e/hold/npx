@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Stands in for npx while run_units.sh keeps one Patrol web server up for all
+# the legs of a runner (see "One compile per app" in run_units.sh).
+#
+# `patrol test` compiles the app, serves it, then runs
+# `npx playwright test tests/test.spec.ts` in patrol's web_runner folder. Here
+# that run only reports where the app is served and holds until run_units.sh
+# asks it to stop; run_units.sh then runs that same Playwright spec itself, once
+# per leg. Patrol stops its web server when this returns. Every other npx call
+# (patrol's `npx playwright install chromium`) goes to the real npx.
+#
+# Env (run_units.sh sets it): E2E_SERVE_DIR, REAL_NPX.
+#   $E2E_SERVE_DIR/ready   written once the app is served: BASE_URL=... and
+#                          RUNNER_DIR=... (the web_runner folder), one per line
+#   $E2E_SERVE_DIR/stop    created by run_units.sh to end the hold
+if [ "${1:-} ${2:-} ${3:-}" = "playwright test tests/test.spec.ts" ] && [ -n "${E2E_SERVE_DIR:-}" ]; then
+  printf 'BASE_URL=%s\nRUNNER_DIR=%s\n' "${BASE_URL:-}" "$PWD" >"$E2E_SERVE_DIR/ready.tmp"
+  mv "$E2E_SERVE_DIR/ready.tmp" "$E2E_SERVE_DIR/ready"
+  while [ ! -e "$E2E_SERVE_DIR/stop" ]; do sleep 1; done
+  exit 0
+fi
+exec "${REAL_NPX:?}" "$@"
