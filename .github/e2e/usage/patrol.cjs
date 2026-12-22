@@ -7,6 +7,9 @@
 // at a time and retried, and a test whose scripts are not all there gets an
 // entry app.mjs cannot read, which makes its coverage null.
 //
+// The logs of this public repo name no file or library: those reasons reach
+// app.mjs in that entry, and from there the encrypted result.
+//
 // The .hooked file in the coverage folder tells app.mjs that both patches were
 // in use: after a Playwright upgrade that moves them, nothing is recorded.
 'use strict'
@@ -56,7 +59,7 @@ function wrapCoverage (prototype) {
     } catch (error) {
       reason = error.message
     }
-    console.log(`[usage] coverage: ${entries.length} scripts, ${keep.length} ran${reason ? `, not whole: ${reason}` : ''}`)
+    console.log(`[usage] coverage: ${entries.length} scripts, ${keep.length} ran${reason ? ', not whole' : ''}`)
     if (!reason) return keep
     // Its "source map" is the text x: app.mjs reports the url and nulls the test.
     return [...keep, { url: `not whole (${reason}).dart.lib.js`, scriptId: '', source: '//# sourceMappingURL=data:,x', functions: [] }]
@@ -65,6 +68,7 @@ function wrapCoverage (prototype) {
 }
 
 let free = AT_ONCE
+let unfetched = 0
 const waiting = []
 
 function hooked () {
@@ -95,7 +99,7 @@ function wrapGet (prototype) {
         }
         if (attempt < TRIES) await new Promise(resolve => setTimeout(resolve, attempt * RETRY_MS))
       }
-      console.log(`[usage] no source map after ${TRIES} tries: ${url}`)
+      console.log(`[usage] no source map after ${TRIES} tries for ${++unfetched} script(s)`)
       // Not a failure, or Patrol would leave the script out without a trace.
       return { ok: () => true, text: async () => 'unavailable' }
     } finally {

@@ -92,7 +92,10 @@ test('a list that is not whole gets an entry that cannot be read', () => {
     [[X], /no web_entrypoint/],
     [[ENTRY, X, { url: 'http://localhost/y.dart.lib.js', source: '', functions: [] }], /no source of .*y\.dart\.lib\.js/],
   ]) {
-    const last = run(entries).entries.at(-1)
+    const r = run(entries)
+    assert.match(r.log, /ran, not whole$/m)
+    assert.doesNotMatch(r.log, /package:|\.dart/, 'the log names no library')
+    const last = r.entries.at(-1)
     assert.match(last.url, reason)
     assert.match(last.url, /\.dart\.lib\.js$/)
     assert.equal(last.source, '//# sourceMappingURL=data:,x')
@@ -106,5 +109,6 @@ test('map requests are few at a time and tried again; one that never answers is 
   assert.equal(r.maps.at(-2), 'map of flaky.js.map')
   assert.equal(r.maps.at(-1), 'unavailable')
   assert.deepEqual([r.tried['flaky.js.map'], r.tried['down.js.map']], [3, 4])
-  assert.match(r.log, /no source map after 4 tries: down\.js\.map/)
+  assert.match(r.log, /no source map after 4 tries for 1 script/)
+  assert.doesNotMatch(r.log, /down\.js/, 'the log names no script')
 })

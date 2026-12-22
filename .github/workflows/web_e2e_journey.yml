@@ -37,7 +37,10 @@
 # Recording (input record, only by hand): also records which backend and app
 # source files each leg uses, into the artifacts e2e-usage-<runner>-<attempt>,
 # and runs the legs that passed before too. It builds in debug and records no
-# leg as passed. See .github/e2e/run_units.sh.
+# leg as passed. This repo is public, so those artifacts are encrypted (open
+# them with .github/e2e/usage/open.sh) and the reports artifact leaves out the
+# Playwright report, whose steps name the app's files. See
+# .github/e2e/run_units.sh.
 #
 # Called by 0_deploy.yml (with deploy_apps) and 1_branch_check.yml (with only:
 # the legs a branch's changes use), and runnable by hand. In a Deploy run, a
@@ -441,7 +444,7 @@ jobs:
           path: |
             e2e-out/summary.md
             e2e-out/serve-*.log
-            e2e-out/*/playwright-report
+            ${{ inputs.record != true && 'e2e-out/*/playwright-report' || '' }}
             e2e-out/*/*.log
             e2e-out/*/*.html
           if-no-files-found: ignore
@@ -455,14 +458,19 @@ jobs:
           path: e2e-out/*/test-results/**/*.webm
           if-no-files-found: ignore
 
-      # Per leg: used-backend.json and used-app.json (run_units.sh).
+      # Per leg: used-backend.json and used-app.json (run_units.sh). They name
+      # wonderWhy's private code, so only the encrypted pack is uploaded.
+      - name: Encrypt what each leg used
+        if: always() && inputs.record
+        run: bash "$GITHUB_WORKSPACE/pipelines/.github/e2e/usage/seal.sh" e2e-out e2e-out/usage.tar.gz.cms
+
       - name: Upload what each leg used
         if: always() && inputs.record
         uses: actions/upload-artifact@v4
         with:
           name: e2e-usage-${{ matrix.bin }}-${{ github.run_attempt }}
-          path: e2e-out/*/used-*.json
-          if-no-files-found: warn
+          path: e2e-out/usage.tar.gz.cms
+          if-no-files-found: ignore
 
       - name: Dump container logs on failure
         if: failure()

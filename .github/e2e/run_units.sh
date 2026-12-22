@@ -52,6 +52,9 @@
 #   $OUT/<leg>/used-backend.json  {sha, leg, passed, boot, used}
 #   $OUT/<leg>/used-app.json      {sha, leg, passed, tests}
 # Both say complete: true or false; used-app.json lists in missing why not.
+# This repo is public: a warning holds counts and test names, never a file or
+# library name, and the workflow uploads the two files only encrypted
+# (usage/seal.sh).
 # A recording fault never changes a leg's result: it is a warning, and the file
 # it spoils is left out (a test without coverage is null in used-app.json).
 # Recording builds in debug: in profile, inlining and missing maps hide files.
@@ -525,7 +528,9 @@ usage_collect() { # id
   stop_reader
   said=$(read_coverage "$RAW_APP" "$RAW" "$RAW/.app.json" "$OUT/$1/playwright-report/results.json" 2>&1)
   rc=$?
-  said=$(tr '\n' ' ' <<<"$said")
+  # Only its summary: the logs are public, and a crash dump could name files.
+  said=$(sed -n 's/^not whole: //p' <<<"$said")
+  said=${said:-app.mjs did not finish}
   case "$rc" in
     0) ;;
     2) usage_warning "$1" "used-app.json is incomplete: $said" ;;

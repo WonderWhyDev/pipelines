@@ -154,7 +154,9 @@ test('a script that is not Dart may lack its map, a Dart one may not', () => {
   r.results([['t1', 'bootstrap'], ['t2', 'lost map']])
   const done = r.run()
   assert.equal(done.status, 2, done.stderr)
-  assert.match(done.stderr, /t2: unreadable coverage \(no source map of .*lost\.dart\.lib\.js/)
+  assert.match(done.stderr, /^not whole: test t2: unreadable coverage$/m)
+  assert.doesNotMatch(done.stderr, /\.dart/, 'the log names no file')
+  assert.match(r.missing().join(), /t2: unreadable coverage\nno source map of .*lost\.dart\.lib\.js/)
   assert.deepEqual(r.used(), { bootstrap: { 'flutter/apps/one/lib/screens/home.dart': [12] }, 'lost map': null })
 })
 
@@ -212,7 +214,7 @@ test('a whole file that cannot be used is deleted by a partial read, and its rea
   const done = r.run()
   assert.equal(done.status, 2, done.stderr)
   assert.equal(r.used().lost, null)
-  assert.match(r.missing().join('; '), /t1: unreadable coverage \(no source map of/)
+  assert.match(r.missing().join('; '), /t1: unreadable coverage\nno source map of/)
 })
 
 test('without the list of tests the ids are used and that is said', () => {

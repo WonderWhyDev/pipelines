@@ -9,7 +9,9 @@
 // with the line of each function that ran; only files of the repo (not the Dart
 // SDK, Flutter or pub packages). A test whose coverage is missing or unreadable
 // has null there, never an empty list of files. <out file>.missing lists why
-// anything is left out: [] when the result is whole.
+// anything is left out: [] when the result is whole. A reason's first line is
+// also printed ("not whole: ..."); it holds counts and test names only, as the
+// logs are public. File and library names go on the lines after it.
 //
 // Only coverage written with patrol.cjs in use (its .hooked file) is read:
 // without it Patrol can leave scripts out and nothing shows it. Other raw files
@@ -123,7 +125,10 @@ function testsRun (file) {
 // Kept in a file: a partial read deletes the raw file a reason is about.
 const missingFile = `${outFile}.missing`
 const missing = fs.existsSync(missingFile) ? readJson(missingFile) : []
-const lacks = reason => { if (!missing.includes(reason)) missing.push(reason) }
+const lacks = (what, detail) => {
+  const reason = detail ? `${what}\n${detail}` : what
+  if (!missing.includes(reason)) missing.push(reason)
+}
 const found = fs.existsSync(outFile) ? readJson(outFile) : {}
 
 const replace = (file, data) => {
@@ -142,7 +147,7 @@ const hooked = fs.existsSync(path.join(rawDir, '.hooked'))
 for (const name of rawFiles) {
   const file = path.join(rawDir, name)
   const id = name.slice(0, -'.json'.length)
-  const unreadable = error => lacks(`test ${id}: unreadable coverage (${error.message.slice(0, 200)})`)
+  const unreadable = error => lacks(`test ${id}: unreadable coverage`, error.message.slice(0, 300))
   let files = null
   if (!hooked) {
     lacks("Patrol's coverage was written without patrol.cjs in use, so it may lack scripts")
@@ -177,7 +182,7 @@ if (!partial) {
     try {
       run = testsRun(resultsFile)
     } catch (error) {
-      lacks(`the list of tests that ran (${error.message.slice(0, 200)}): a test without coverage is not seen`)
+      lacks('the list of tests that ran is unreadable: a test without coverage is not seen', error.message.slice(0, 300))
     }
   }
   for (const [id, title] of run) {
@@ -202,5 +207,5 @@ if (!partial) {
     write(byTitle)
     if (missing.length > 0) process.exitCode = 2
   }
-  if (missing.length > 0) console.error(missing.join('; '))
+  if (missing.length > 0) console.error(`not whole: ${missing.map(reason => reason.split('\n')[0]).join('; ')}`)
 }

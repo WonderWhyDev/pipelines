@@ -656,6 +656,89 @@ eq "recording, served once: both legs recorded" \
   '["opens home"],["src/suite.beta.leg.ts"]'
 once_apps
 
+echo "usage: encrypted upload"
+SEAL=$TMP/seal
+mkdir -p "$SEAL/out/journey.alpha/playwright-report" "$SEAL/out/suite.beta" "$SEAL/out/.raw/journey.alpha" "$SEAL/two"
+echo '{"used":{"src/secret.ts":["f"]}}' >"$SEAL/out/journey.alpha/used-backend.json"
+echo '{"tests":{}}' >"$SEAL/out/journey.alpha/used-app.json"
+echo '{"passed":true}' >"$SEAL/out/suite.beta/used-app.json"
+echo steps >"$SEAL/out/journey.alpha/playwright-report/index.html"
+echo raw >"$SEAL/out/.raw/journey.alpha/used-app.json"
+for name in own other; do
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test \
+    -keyout "$SEAL/$name.key" -out "$SEAL/$name.crt" 2>/dev/null
+done
+# Every openssl here (macOS has LibreSSL, Homebrew and the runners OpenSSL),
+# each sealing for each to open.
+binaries=() versions=""
+for bin in "$(command -v openssl)" /usr/bin/openssl /opt/homebrew/bin/openssl; do
+  [ -x "$bin" ] || continue
+  version=$("$bin" version)
+  case "$versions" in *"<$version>"*) continue ;; esac
+  versions="$versions<$version>"
+  mkdir -p "$SEAL/bin${#binaries[@]}" && ln -sf "$bin" "$SEAL/bin${#binaries[@]}/openssl"
+  binaries+=("$SEAL/bin${#binaries[@]}")
+done
+for i in "${!binaries[@]}"; do
+  PATH="${binaries[$i]}:$PATH" bash "$HERE/usage/seal.sh" "$SEAL/out" "$SEAL/$i.cms" "$SEAL/own.crt" >"$SEAL/seal.log" 2>&1
+  eq "seal $i: exit 0 and says what it did" "$?:$(cat "$SEAL/seal.log")" "0:Encrypted 3 result files."
+  hasnt "seal $i: the pack is not readable" "$SEAL/$i.cms" "secret.ts"
+  for j in "${!binaries[@]}"; do
+    mkdir -p "$SEAL/down-$i-$j/e2e-usage-1-1" && cp "$SEAL/$i.cms" "$SEAL/down-$i-$j/e2e-usage-1-1/usage.tar.gz.cms"
+    PATH="${binaries[$j]}:$PATH" E2E_USAGE_KEY="$SEAL/own.key" \
+      bash "$HERE/usage/open.sh" "$SEAL/down-$i-$j" "$SEAL/open-$i-$j" >"$SEAL/open.log" 2>&1
+    eq "round trip, sealed by $i, opened by $j: exit 0" "$?" 0
+    eq "round trip, sealed by $i, opened by $j: the lists only" \
+      "$(cd "$SEAL/open-$i-$j" && find . -type f | sort | paste -sd, -)" \
+      "./journey.alpha/used-app.json,./journey.alpha/used-backend.json,./suite.beta/used-app.json"
+    eq "round trip, sealed by $i, opened by $j: unchanged" \
+      "$(cat "$SEAL/open-$i-$j/journey.alpha/used-backend.json")" '{"used":{"src/secret.ts":["f"]}}'
+  done
+done
+# A re-run's artifact replaces the first attempt's lists.
+echo '{"passed":false}' >"$SEAL/two/first"
+for attempt in 2 10; do
+  mkdir -p "$SEAL/again/suite.beta" "$SEAL/two/all/e2e-usage-1-$attempt"
+  echo "{\"attempt\":$attempt}" >"$SEAL/again/suite.beta/used-app.json"
+  bash "$HERE/usage/seal.sh" "$SEAL/again" "$SEAL/two/all/e2e-usage-1-$attempt/usage.tar.gz.cms" "$SEAL/own.crt" >/dev/null
+done
+E2E_USAGE_KEY="$SEAL/own.key" bash "$HERE/usage/open.sh" "$SEAL/two/all" "$SEAL/two/out" >/dev/null 2>&1
+eq "open: the later attempt wins" "$(cat "$SEAL/two/out/suite.beta/used-app.json")" '{"attempt":10}'
+E2E_USAGE_KEY="$SEAL/other.key" bash "$HERE/usage/open.sh" "$SEAL/two/all" "$SEAL/two/wrong" >"$SEAL/open.log" 2>&1
+eq "open with another key: exit 1" "$?" 1
+has "open with another key: says which file" "$SEAL/open.log" "cannot open $SEAL/two/all/e2e-usage-1-2/usage.tar.gz.cms"
+
+echo old >"$SEAL/stale.cms"
+bash "$HERE/usage/seal.sh" "$SEAL/out" "$SEAL/stale.cms" "$SEAL/no.crt" >"$SEAL/seal.log" 2>&1
+eq "no certificate: exit 0 and one warning" "$?:$(cat "$SEAL/seal.log")" \
+  "0:::warning::nothing recorded is uploaded: the certificate is missing"
+absent "no certificate: nothing to upload" "$SEAL/stale.cms"
+echo "not a certificate" >"$SEAL/bad.crt"
+bash "$HERE/usage/seal.sh" "$SEAL/out" "$SEAL/bad.cms" "$SEAL/bad.crt" >"$SEAL/seal.log" 2>&1
+eq "encryption fails: exit 0" "$?" 0
+has "encryption fails: a warning" "$SEAL/seal.log" "::warning::nothing recorded is uploaded: encryption failed"
+absent "encryption fails: nothing to upload" "$SEAL/bad.cms"
+bash "$HERE/usage/seal.sh" "$SEAL/binaries-none" "$SEAL/none.cms" "$SEAL/own.crt" >"$SEAL/seal.log" 2>&1
+eq "nothing recorded: one warning" "$(cat "$SEAL/seal.log")" \
+  "::warning::nothing recorded is uploaded: no leg has a used-*.json"
+absent "nothing recorded: nothing to upload" "$SEAL/none.cms"
+
+eq "the repo's certificate is one" \
+  "$(openssl x509 -in "$HERE/usage/recording.crt" -noout -subject 2>/dev/null | grep -c 'e2e-usage')" 1
+eq "no private key in the repo" "$(grep -rl 'PRIVATE KEY-----' "$HERE/usage")" ""
+
+# The workflow: the repo is public, so only the encrypted pack is uploaded.
+WORKFLOW=$HERE/../workflows/web_e2e_journey.yml
+step() { awk -v name="- name: $1" 'index($0, name) { on = 1; print; next } on && /^ *- name:/ { exit } on' "$WORKFLOW"; }
+eq "workflow: the recording's upload names only the encrypted pack" \
+  "$(step 'Upload what each leg used' | grep -E '^ *path:' | sed 's/^ *//')" "path: e2e-out/usage.tar.gz.cms"
+eq "workflow: the pack is sealed by seal.sh" \
+  "$(step 'Encrypt what each leg used' | grep -c 'usage/seal.sh" e2e-out e2e-out/usage.tar.gz.cms$')" 1
+eq "workflow: no upload or cache names a plain list" "$(grep -E '^ *(path: )?e2e-out/.*used' "$WORKFLOW" | grep -vc 'usage.tar.gz.cms')" 0
+eq "workflow: a recording does not upload the Playwright report" \
+  "$(step 'Upload the reports' | grep -F 'playwright-report' | sed 's/^ *//')" \
+  "\${{ inputs.record != true && 'e2e-out/*/playwright-report' || '' }}"
+
 echo
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" -eq 0 ]
