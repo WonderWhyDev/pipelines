@@ -196,11 +196,9 @@ jobs:
   # The tests of the packages the apps share. Every flutter/packages folder with
   # a test file runs, so a new package is covered by itself. mock_servers is left
   # out: 0_tally_sync_pipeline.yml runs it.
-  # Branch checks only for now. It goes into deploy_qa.needs, and runs on
-  # deploys, after its first green run.
   unit_test_packages:
     needs: find_latest_version
-    if: ${{ inputs.tests_only && (!inputs.only || contains(format(' {0} ', inputs.only), ' unit ')) }}
+    if: ${{ !inputs.only || contains(format(' {0} ', inputs.only), ' unit ') }}
     runs-on: ubuntu-latest
     name: Unit Test (shared packages)
     steps:
@@ -357,7 +355,7 @@ jobs:
   # Tests are done at this point. The web E2E and the prod deploy are not here:
   # 0_deploy.yml runs them once for the commit.
   deploy_qa:
-    needs: [find_latest_version, lint, unit_test, coverage_wondermove]
+    needs: [find_latest_version, lint, unit_test, unit_test_packages, coverage_wondermove]
     if: ${{ !inputs.tests_only }}
     uses: ./.github/workflows/x_deploy_base_web.yml
     with:

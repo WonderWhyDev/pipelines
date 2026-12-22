@@ -211,12 +211,10 @@ jobs:
   # unit_test, also runs the node:test files, and fails on a file no job runs.
   # The land script (wonderWhy) looks for the text "Unit Tests (everything else"
   # in job names: keep it when renaming.
-  # Branch checks only for now. It goes into deploy_qa.needs, and runs on
-  # deploys, after its first green run.
   # Add a shard when these get slow.
   unit_test_rest:
     needs: find_latest_version
-    if: ${{ inputs.tests_only && (!inputs.only || contains(format(' {0} ', inputs.only), ' unit ')) }}
+    if: ${{ !inputs.only || contains(format(' {0} ', inputs.only), ' unit ') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -448,7 +446,7 @@ jobs:
   # Tests are done at this point. The web E2E and the prod deploy are not here:
   # 0_deploy.yml runs them once for the commit.
   deploy_qa:
-    needs: [find_latest_version, lint, unit_test, integration_test, functional_test]
+    needs: [find_latest_version, lint, unit_test, unit_test_rest, integration_test, functional_test]
     if: ${{ !inputs.tests_only }}
     uses: ./.github/workflows/x_deploy_base_backend.yml
     with:
