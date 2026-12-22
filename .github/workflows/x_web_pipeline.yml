@@ -193,6 +193,51 @@ jobs:
           cd flutter/apps/${{ matrix.app }}
           ${{ matrix.coverage_cmd }}
 
+  # The tests of the packages the apps share. Every flutter/packages folder with
+  # a test file runs, so a new package is covered by itself. mock_servers is left
+  # out: 0_tally_sync_pipeline.yml runs it.
+  # Branch checks only for now. It goes into deploy_qa.needs, and runs on
+  # deploys, after its first green run.
+  unit_test_packages:
+    needs: find_latest_version
+    if: ${{ inputs.tests_only && (!inputs.only || contains(format(' {0} ', inputs.only), ' unit ')) }}
+    runs-on: ubuntu-latest
+    name: Unit Test (shared packages)
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: WonderWhyDev/wonderWhy
+          token: ${{ secrets.REPO_READ_TOKEN }}
+          fetch-depth: 1
+          ref: ${{ needs.find_latest_version.outputs.latest_version }}
+
+      - name: Set up Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+          cache: true
+
+      # Every package runs, then the job fails if any of them failed.
+      - name: Test the shared packages
+        run: |
+          tested=0
+          failed=''
+          for pubspec in flutter/packages/*/pubspec.yaml; do
+            dir=${pubspec%/pubspec.yaml}
+            name=${dir##*/}
+            [ "$name" != mock_servers ] || continue
+            [ -n "$(find "$dir/test" -name '*_test.dart' 2>/dev/null)" ] || continue
+            if grep -q 'sdk: flutter' "$pubspec"; then sdk=flutter; else sdk=dart; fi
+            tested=$((tested + 1))
+            echo "::group::$name ($sdk test)"
+            (cd "$dir" && "$sdk" pub get && "$sdk" test) || failed="$failed $name"
+            echo "::endgroup::"
+          done
+          if [ "$tested" -eq 0 ]; then echo "::error::No package with tests found"; exit 1; fi
+          if [ -n "$failed" ]; then echo "::error::Package tests failed:$failed"; exit 1; fi
+          echo "Tested $tested packages"
+
   # wondermove_web's suite is large, so it runs as parallel shards (one runner
   # each) that each emit a partial lcov. coverage_wondermove merges those
   # partials and runs the single global coverage gate.

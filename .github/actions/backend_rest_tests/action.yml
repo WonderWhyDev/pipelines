@@ -1,0 +1,30 @@
+name: Backend rest tests
+description: >-
+  Run one shard of the backend test files that no unit_test leg of
+  x_backend_pipeline.yml names, and fail on a test file vitest does not know.
+  The rules live in backend_rest_tests.sh; its tests in
+  backend_rest_tests.test.sh.
+
+inputs:
+  backend_path:
+    description: wonderWhy's backend folder, dependencies installed
+    required: true
+  shard:
+    description: Which shard to run, from 1
+    required: true
+  shards:
+    description: How many shards there are
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BACKEND_PATH: ${{ inputs.backend_path }}
+        SHARD: ${{ inputs.shard }}
+        SHARDS: ${{ inputs.shards }}
+      run: >-
+        bash "$GITHUB_ACTION_PATH/backend_rest_tests.sh"
+        "$GITHUB_ACTION_PATH/../../workflows/x_backend_pipeline.yml"
+        "$BACKEND_PATH" "$SHARD" "$SHARDS"

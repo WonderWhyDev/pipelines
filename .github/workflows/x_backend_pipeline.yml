@@ -206,6 +206,57 @@ jobs:
       - working-directory: wonderWhy/backend
         run: ${{ matrix.cmd }}
 
+  # Every backend test file that no unit_test leg above names, so a new folder is
+  # tested without anyone editing a list. The action reads the cmd lines of
+  # unit_test, and fails on a test file vitest does not know.
+  # The land script (wonderWhy) looks for the text "Unit Tests (everything else"
+  # in job names: keep it when renaming.
+  # Branch checks only for now. It goes into deploy_qa.needs, and runs on
+  # deploys, after its first green run.
+  # Add a shard when these get slow.
+  unit_test_rest:
+    needs: find_latest_version
+    if: ${{ inputs.tests_only && (!inputs.only || contains(format(' {0} ', inputs.only), ' unit ')) }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: Unit Tests (everything else ${{ matrix.shard }}/${{ strategy.job-total }})
+    # Some ledger tests create an AWS client on import, which needs a region.
+    # Dev machines get it from .env.test. No credentials: nothing can reach AWS.
+    env:
+      REGION: ap-south-1
+    steps:
+      # First: a checkout without "path" cleans the folder.
+      - name: Check out pipelines repo for actions
+        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: WonderWhyDev/wonderWhy
+          token: ${{ secrets.REPO_READ_TOKEN }}
+          path: wonderWhy
+          fetch-depth: 1
+          ref: ${{ needs.find_latest_version.outputs.latest_version }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.8.1'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('wonderWhy/backend/bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+      - working-directory: wonderWhy/backend
+        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/backend_rest_tests
+        with:
+          backend_path: wonderWhy/backend
+          shard: ${{ matrix.shard }}
+          shards: ${{ strategy.job-total }}
+
   # Real routes, controllers, models and a real Postgres; only other systems are mocked.
   # Every test deletes all rows, so this job owns a throwaway database. The image matches
   # the db service in wonderWhy/compose.yml. INTEGRATION_TESTS turns the vitest
