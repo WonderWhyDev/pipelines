@@ -135,9 +135,12 @@ jobs:
             # secrets) of this GitHub environment. Unset = empty = shadow mode.
             # wonderWhy backend/deploy/compose.yml passes them to the container;
             # how to set and roll back: docs/wonderCoder/api_authorization-deepak/runbook.md
+            # WHATSAPP_APP_SECRET is a secret of the environment, also passed by name. The
+            # backend uses it to check that a webhook call really came from Meta.
             AUTHZ_ENFORCE="${{ vars.AUTHZ_ENFORCE }}" \
             AUTHZ_ENFORCE_NON_EMPLOYEE="${{ vars.AUTHZ_ENFORCE_NON_EMPLOYEE }}" \
             FORCE_PASSWORD_CHANGE_ENFORCE="${{ vars.FORCE_PASSWORD_CHANGE_ENFORCE }}" \
+            WHATSAPP_APP_SECRET="${{ secrets.WHATSAPP_APP_SECRET }}" \
             sh ./deploy.sh "" \
               "" \
               "auth.${{ secrets.DOMAIN_NAME }}.${{ secrets.BASE_DOMAIN }}" \
