@@ -208,7 +208,7 @@ jobs:
 
   # Every backend test file that no unit_test leg above names, so a new folder is
   # tested without anyone editing a list. The action reads the cmd lines of
-  # unit_test, and fails on a test file vitest does not know.
+  # unit_test, also runs the node:test files, and fails on a file no job runs.
   # The land script (wonderWhy) looks for the text "Unit Tests (everything else"
   # in job names: keep it when renaming.
   # Branch checks only for now. It goes into deploy_qa.needs, and runs on

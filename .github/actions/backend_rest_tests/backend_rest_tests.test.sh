@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for backend_rest_tests.sh, with a fake workflow file, backend folder and
-# bun (which stands for vitest).
+# Tests for backend_rest_tests.sh, with a fake workflow file, backend folder, bun
+# (which stands for vitest) and node.
 #
 #   bash .github/actions/backend_rest_tests/backend_rest_tests.test.sh
 set -uo pipefail
@@ -35,7 +35,13 @@ for arg in "$@"; do
 done
 exit "${FAKE_EXIT:-0}"
 EOF
-chmod +x "$TMP/bin/bun"
+# The fake node logs its arguments on one line and exits with $FAKE_NODE_EXIT.
+cat >"$TMP/bin/node" <<'EOF'
+#!/usr/bin/env bash
+echo "node $*" >>"$FAKE_RAN"
+exit "${FAKE_NODE_EXIT:-0}"
+EOF
+chmod +x "$TMP/bin/bun" "$TMP/bin/node"
 export PATH="$TMP/bin:$PATH" FAKE_LIST="$TMP/list.json" FAKE_RAN="$TMP/ran"
 
 # workflow <cmd>...: a workflow file whose unit_test job has these legs
@@ -136,15 +142,25 @@ expect_fail "a failing first chunk fails"
 expect "and the other chunk still runs" "$(grep -c '^trun$' "$FAKE_RAN")" "2"
 backend "${FILES[@]}"
 
-echo "askCoverage"
-mkdir -p "$TMP/backend/scripts/askCoverage"
-touch "$TMP/backend/scripts/askCoverage/askCoverage.test.mjs"
+echo "node:test files"
+mkdir -p "$TMP/backend/scripts/ask"
+echo "import { after, test } from 'node:test'" >"$TMP/backend/scripts/ask/a.test.mjs"
+echo 'const test = require("node:test")' >"$TMP/backend/scripts/ask/b.test.cjs"
 run 1 2
-expect "shard 1 runs it, and it may be missing from vitest's list" "$STATUS $(sed -n 1p "$FAKE_RAN")" "0 test:ask-coverage"
+expect "shard 1 runs them all, though vitest does not list them" \
+  "$STATUS $(sed -n 1p "$FAKE_RAN")" "0 node --test scripts/ask/a.test.mjs scripts/ask/b.test.cjs"
+expect_out "and counts them" "for node's runner 2"
 run 2 2
-expect "shard 2 does not" "$(sed -n 1p "$FAKE_RAN")" "trun"
-FAKE_EXIT=1 run 1 2
-expect "its failure fails" "$STATUS" "1"
+expect "shard 2 does not" "$STATUS $(grep -c '^node' "$FAKE_RAN")" "0 0"
+FAKE_NODE_EXIT=1 run 1 2
+expect "their failure fails, after the shard's own files ran" "$STATUS $(grep -c '^trun$' "$FAKE_RAN")" "1 1"
+backend src/accounts/models/a.test.ts:model src/root.test.ts:root
+mkdir -p "$TMP/backend/scripts/ask"
+echo "import { test } from 'node:test'" >"$TMP/backend/scripts/ask/a.test.mjs"
+run 1 1
+expect "they run when no vitest file is left" "$STATUS $(cat "$FAKE_RAN")" "0 node --test scripts/ask/a.test.mjs"
+FAKE_NODE_EXIT=1 run 1 1
+expect "and their failure fails there too" "$STATUS" "1"
 
 echo "count check"
 backend "${FILES[@]}"
@@ -153,8 +169,13 @@ run 1 2
 expect "an integration test may be missing from the list" "$STATUS" "0"
 touch "$TMP/backend/src/geo/new.test.tsx"
 run 1 2
-expect "a file missing from vitest's list fails" "$STATUS" "1"
+expect "a file no runner knows fails, and nothing runs" "$STATUS $(cat "$FAKE_RAN")" "1 "
 expect_out "and is named" "src/geo/new.test.tsx"
+expect_out "with what to do" "testProjects.ts"
+backend "${FILES[@]}"
+echo "// like node:test, but for vitest" >"$TMP/backend/scripts/eslint-rules/new.test.mjs"
+run 1 2
+expect "a file that only names node:test is not one for node" "$STATUS" "1"
 backend
 run 1 2
 expect "no test file at all fails" "$STATUS" "1"
@@ -163,7 +184,7 @@ echo "empty rest"
 backend src/accounts/models/a.test.ts:model src/root.test.ts:root
 run 1 2
 expect "exit 0, nothing run" "$STATUS $(cat "$FAKE_RAN")" "0 "
-expect_out "with a line" "Nothing left"
+expect_out "with a line" "No vitest file left"
 
 echo "workflow shape"
 backend "${FILES[@]}"

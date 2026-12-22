@@ -10,8 +10,10 @@
 # shard, shards  which part of the remaining files to run, e.g. 1 2.
 # list           print this shard's files and run nothing.
 #
-# Fails when the workflow no longer reads as expected, when a test file on disk
-# is unknown to vitest (no job could run it), or when a test fails.
+# Shard 1 also runs the files written for node's own test runner (node:test).
+#
+# Fails when the workflow no longer reads as expected, when no runner knows a
+# test file on disk (no job could run it), or when a test fails.
 set -euo pipefail
 
 usage="usage: backend_rest_tests.sh <workflow_file> <backend_dir> <shard> <shards> [list]"
@@ -62,19 +64,28 @@ jq -r --arg root "$root/" '
   | if startswith($root) then ltrimstr($root) else error("test file outside the backend: \(.)") end
 ' "$TMP/list.json" | LC_ALL=C sort -u >"$TMP/listed"
 
-# 3. Count check: a test file on disk that vitest does not list runs in no job.
-# Left out: .git-ignore (local scratch), the integration tests (their own job)
-# and askCoverage.test.mjs (a node --test file that shard 1 runs below).
+# 3. Count check: a test file on disk that vitest does not list must be one for
+# node's own runner, or it runs in no job.
+# Left out: .git-ignore (local scratch) and the integration tests (their own job).
 find . \( -name node_modules -o -name .git-ignore \) -prune -o -type f \( -name '*.test.ts' -o -name '*.test.tsx' \
   -o -name '*.test.js' -o -name '*.test.mjs' -o -name '*.test.cjs' \) -print |
   sed 's|^\./||' |
-  awk '!/\.integration\.test\.ts$/ && $0 != "scripts/askCoverage/askCoverage.test.mjs"' |
+  awk '!/\.integration\.test\.ts$/' |
   LC_ALL=C sort >"$TMP/disk"
 
 LC_ALL=C comm -23 "$TMP/disk" "$TMP/listed" >"$TMP/unlisted"
-if [ -s "$TMP/unlisted" ]; then
-  cat "$TMP/unlisted" >&2
-  die "the test files above are not in vitest's list, so no job runs them"
+: >"$TMP/node"
+: >"$TMP/unknown"
+while IFS= read -r file; do
+  if grep -qE "(from|require\()[[:space:]]*['\"]node:test['\"]" "$file"; then
+    printf '%s\n' "$file" >>"$TMP/node"
+  else
+    printf '%s\n' "$file" >>"$TMP/unknown"
+  fi
+done <"$TMP/unlisted"
+if [ -s "$TMP/unknown" ]; then
+  cat "$TMP/unknown" >&2
+  die "no job runs the test files above: add them to vitest's list (backend/src/testSetup/testProjects.ts), or write them with node:test"
 fi
 
 # 4. The rest: files no leg runs. A vitest path filter is a case-blind substring
@@ -95,24 +106,24 @@ awk -v n="$shards" -v i="$shard" '(NR - 1) % n == i - 1' "$TMP/rest" >"$TMP/shar
 total=$(($(wc -l <"$TMP/listed")))
 rest=$(($(wc -l <"$TMP/rest")))
 mine=$(($(wc -l <"$TMP/shard")))
+node_tests=$(($(wc -l <"$TMP/node")))
 [ "$total" -gt 0 ] || die "vitest listed no test file"
-echo "Backend test files: total $total, named by unit_test $((total - rest)), rest $rest, shard $shard/$shards $mine"
+echo "Backend test files: total $total, named by unit_test $((total - rest)), rest $rest, shard $shard/$shards $mine, for node's runner $node_tests"
 
 if [ "$mode" = list ]; then
   cat "$TMP/shard"
   exit 0
 fi
 
-# Not a vitest file, and no other job runs it.
-if [ "$shard" -eq 1 ] && [ -f scripts/askCoverage/askCoverage.test.mjs ]; then
-  bun run test:ask-coverage
+# 5. Run it all, then fail if anything failed. The shard goes a chunk at a time:
+# bun hands the whole command to bash as one string, which may not pass 128 KB.
+failed=0
+if [ "$shard" -eq 1 ] && [ "$node_tests" -gt 0 ]; then
+  tr '\n' '\0' <"$TMP/node" | xargs -0 node --test || failed=1
 fi
-
-# 5. Run this shard, a chunk at a time: bun hands the whole command to bash as
-# one string, which may not pass 128 KB. A failed chunk fails the script after
-# the others have run.
-if [ "$mine" -eq 0 ]; then
-  echo "Nothing left for this shard to run"
-  exit 0
+if [ "$mine" -gt 0 ]; then
+  tr '\n' '\0' <"$TMP/shard" | xargs -0 -n 1500 bun run trun || failed=1
+else
+  echo "No vitest file left for this shard to run"
 fi
-tr '\n' '\0' <"$TMP/shard" | xargs -0 -n 1500 bun run trun
+exit "$failed"
