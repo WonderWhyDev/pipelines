@@ -104,6 +104,8 @@ expect "kratos config (mounted by compose)" "$STACK" kratos/kratos.yml
 expect "docker init sql (mounted by compose)" "$STACK" docker/init.sql
 expect "mock overlay: E2E legs only" "e2e mobile[e2e:* suite:*]" compose.mock.yml
 expect "local session overlay: nothing" "" compose.session.yml
+expect "local AI app sign-in overlay and its config: nothing" "" compose.mcp.yml hydra/hydra-local.yml
+expect "another hydra config: no rule yet" "unknown[hydra/hydra.yml]" hydra/hydra.yml
 expect "local dev scripts: nothing" "" scripts/ww-compose.sh scripts/ww-web-port.sh
 expect "root lock: backend only" "backend" yarn.lock
 expect "root bun lock: backend only" "backend" bun.lock
