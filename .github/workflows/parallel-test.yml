@@ -1,0 +1,32 @@
+name: Parallel jobs test
+
+on: workflow_dispatch
+
+permissions:
+  actions: read
+
+jobs:
+  dummy:
+    name: job ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    steps:
+      - run: sleep 180
+
+  result:
+    name: Most jobs at once
+    needs: dummy
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > jobs.json
+          peak=$(jq '[.jobs[] | select((.name | startswith("job ")) and .completed_at != null)] as $j
+            | [$j[] | .started_at as $s | [$j[] | select(.started_at <= $s and .completed_at > $s)] | length] | max' jobs.json)
+          echo "Most jobs running at once: $peak of 30" | tee -a "$GITHUB_STEP_SUMMARY"
