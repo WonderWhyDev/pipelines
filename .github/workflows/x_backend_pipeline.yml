@@ -132,11 +132,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # subContracts (split 4 ways by subfolder for runtime, coverage scoped per folder)
+          # subContracts (split 5 ways for runtime, coverage scoped per folder)
           - name: subContracts-controller
             cmd: 'bun run test --coverage.include="src/subContracts/controller/**" src/subContracts/controller'
-          - name: subContracts-models
-            cmd: 'bun run test --coverage.include="src/subContracts/models/**" src/subContracts/models'
+          # models is split by first letter, so a new folder always has a job. A path
+          # filter is the start of a name, upper or lower case.
+          # testFactory only builds test data for both halves, so it has no coverage floor.
+          - name: subContracts-models-a-n
+            cmd: 'bun run test --coverage.include="src/subContracts/models/[a-nA-N]*.ts" --coverage.include="src/subContracts/models/[a-nA-N]*/**" src/subContracts/models/a src/subContracts/models/b src/subContracts/models/c src/subContracts/models/d src/subContracts/models/e src/subContracts/models/f src/subContracts/models/g src/subContracts/models/h src/subContracts/models/i src/subContracts/models/j src/subContracts/models/k src/subContracts/models/l src/subContracts/models/m src/subContracts/models/n'
+          - name: subContracts-models-o-z
+            cmd: 'bun run test --coverage.include="src/subContracts/models/[o-zO-Z]*.ts" --coverage.include="src/subContracts/models/[o-zO-Z]*/**" --coverage.exclude="src/subContracts/models/testFactory/**" src/subContracts/models/o src/subContracts/models/p src/subContracts/models/q src/subContracts/models/r src/subContracts/models/s src/subContracts/models/t src/subContracts/models/u src/subContracts/models/v src/subContracts/models/w src/subContracts/models/x src/subContracts/models/y src/subContracts/models/z'
           - name: subContracts-domain
             cmd: 'bun run test --coverage.include="src/subContracts/domain/**" src/subContracts/domain'
           - name: subContracts-rest
