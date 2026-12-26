@@ -1,9 +1,10 @@
 name: X_Deploy_Base_Agent_Image
 
 # The container-image twin of x_deploy_base_agent.yml, for an agent that does not fit in a
-# zip (document-render ships headless Chromium). The image goes to the agent's own ECR
-# repository (created by deploy/terra/modules/agent_lambda/ecr.tf, named like the function)
-# and the code is switched with `aws lambda update-function-code --image-uri`.
+# zip (document-render ships headless Chromium, signal-alerts ships signal-cli). The image
+# goes to the agent's own ECR repository (created by
+# deploy/terra/modules/agent_lambda/ecr.tf, named like the function) and the code is
+# switched with `aws lambda update-function-code --image-uri`.
 
 on:
   workflow_call:
@@ -20,6 +21,16 @@ on:
       functionName:
         required: true
         type: string
+      # Must match the function's architecture, so the image builds natively, not under QEMU.
+      runner:
+        required: false
+        type: string
+        default: ubuntu-26.04-arm
+      # For an agent with no QA function: nothing else runs its image before prod.
+      startCheck:
+        required: false
+        type: boolean
+        default: false
     secrets:
       REPO_TOKEN:
         required: true
@@ -32,8 +43,7 @@ on:
 
 jobs:
   deploy:
-    # The function is arm64: build the image natively instead of under QEMU.
-    runs-on: ubuntu-26.04-arm
+    runs-on: ${{ inputs.runner }}
     environment:
       name: ${{ inputs.environment }}
     env:
@@ -72,6 +82,20 @@ jobs:
       - name: Build the agent image
         working-directory: wonderWhy/agents
         run: bash scripts/build-${{ inputs.agent }}.sh "$LOCAL_IMAGE"
+
+      # The AWS base image answers invokes on port 8080. An image that does not start stops
+      # the job here, while the live function still runs the old one.
+      - name: Start the image and run the smoke test on it
+        if: ${{ inputs.startCheck }}
+        working-directory: wonderWhy/agents
+        run: |
+          container=$(docker run --detach --publish 127.0.0.1:9000:8080 "$LOCAL_IMAGE")
+          trap 'docker logs "$container"; docker rm --force "$container" >/dev/null' EXIT
+          curl --silent --show-error --fail --max-time 60 --retry 20 --retry-delay 1 --retry-all-errors \
+            --data-binary "@fixtures/smoke/${{ inputs.agent }}.json" --output start.json \
+            http://127.0.0.1:9000/2015-03-31/functions/function/invocations
+          cat start.json
+          jq -e -f "fixtures/smoke/${{ inputs.agent }}.jq" start.json
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v2
