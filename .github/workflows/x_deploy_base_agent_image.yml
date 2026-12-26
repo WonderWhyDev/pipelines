@@ -138,8 +138,12 @@ jobs:
       - name: Wait for the update to finish
         run: aws lambda wait function-updated --function-name "${{ inputs.functionName }}"
 
+      # signal-alerts runs one at a time, up to 30 seconds each: the default of 3 tries gives
+      # up before a run in progress ends, and would call a good deploy a failure.
       - name: Smoke test - invoke with a known fixture
         working-directory: wonderWhy/agents
+        env:
+          AWS_MAX_ATTEMPTS: 12
         run: |
           aws lambda invoke \
             --function-name "${{ inputs.functionName }}" \
